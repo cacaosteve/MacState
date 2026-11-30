@@ -1,0 +1,24 @@
+{
+  "details": [
+    "inspection: Managed file must be regular with one link; symlinks refused"
+  ],
+  "failure": {
+    "message": "Managed file must be regular with one link; symlinks refused",
+    "metadata": {
+      "gid": 20,
+      "inode": 1384982854,
+      "kind": "symlink",
+      "linkCount": 1,
+      "mode": "0755",
+      "modifiedNanoseconds": 720073048,
+      "modifiedSeconds": 1795852303,
+      "size": 78,
+      "uid": 502
+    },
+    "replacementCommitted": false,
+    "stage": "inspection"
+  },
+  "outcome": "error",
+  "time": "2026-11-28T07:51:43Z",
+  "trigger": "manual"
+}

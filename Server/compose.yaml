@@ -1,0 +1,20 @@
+name: macstate-control
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: macstate
+      POSTGRES_USER: macstate
+      POSTGRES_PASSWORD: ${MACSTATE_DB_PASSWORD:?Set MACSTATE_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${MACSTATE_DB_PORT:-55432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U macstate -d macstate"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    mem_limit: 512m
+volumes:
+  postgres-data:

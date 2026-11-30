@@ -1,0 +1,40 @@
+{
+  "after": {
+    "compliant": true,
+    "metadata": {
+      "gid": 20,
+      "inode": 1384982831,
+      "kind": "regular",
+      "linkCount": 1,
+      "mode": "0600",
+      "modifiedNanoseconds": 345580381,
+      "modifiedSeconds": 1795852302,
+      "size": 35,
+      "uid": 502
+    },
+    "reasons": []
+  },
+  "before": {
+    "compliant": false,
+    "metadata": {
+      "gid": 20,
+      "inode": 1384981922,
+      "kind": "regular",
+      "linkCount": 1,
+      "mode": "0644",
+      "modifiedNanoseconds": 117329669,
+      "modifiedSeconds": 1795852265,
+      "size": 35,
+      "uid": 502
+    },
+    "reasons": [
+      "permissions"
+    ]
+  },
+  "details": [
+    "permissions"
+  ],
+  "outcome": "repaired",
+  "time": "2026-11-28T07:51:42Z",
+  "trigger": "manual"
+}

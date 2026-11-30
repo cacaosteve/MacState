@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+.stage/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+Server/.build/
+.local/
+__pycache__/
