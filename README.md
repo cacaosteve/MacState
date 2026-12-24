@@ -63,9 +63,9 @@ Run `python3 scripts/release-preflight.py --product standard-app` to check the r
 
 ## Start with the lab
 
-Contributing a change? See [CONTRIBUTING.md](CONTRIBUTING.md) for the CI checks, local integration requirements, and credential-handling guidance.
+Contributing a change? See [CONTRIBUTING.md](CONTRIBUTING.md) for local validation, integration requirements, and credential-handling guidance.
 
-GitHub Actions runs the Swift agent tests, Vapor server tests, Python installer/deployment/security tests, a credential-free build of the standard macOS app, and a Linux production-container build for the self-hosted server. It does not activate the Endpoint Security extension or produce a notarized release; those require Apple signing and distribution provisioning that the public CI job must not receive.
+GitHub Actions is disabled for this repository and the workflow is manual-dispatch-only in source, so pushes, pull requests, and tags do not start hosted jobs. The workflow definition includes Swift, Vapor, Python, Xcode, and Linux server checks, but they must be run locally unless an administrator deliberately re-enables and dispatches GitHub Actions. It does not activate Endpoint Security or produce notarized releases.
 
 ```sh
 swift test

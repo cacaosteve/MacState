@@ -1,5 +1,9 @@
 # Verification record
 
+## Current GitHub Actions status, December 24, 2026
+
+- The `CI` workflow is disabled in the GitHub repository settings. Its source triggers only on manual dispatch; pushes, pull requests, and version tags cannot start hosted jobs. No active runs were present after the latest push. This setting and manual-only trigger are intentional to avoid hosted-runner charges. All later validation entries in this file that mention CI describe historical runs.
+
 ## Self-hosted server image release path, December 24, 2026
 
 - The tag-gated workflow is configured to publish `ghcr.io/cacaosteve/macstate-server` for `linux/amd64` and `linux/arm64`, with a version tag for every release and major.minor plus `latest` tags for stable releases. It requests build provenance and an SBOM. The server-only image is gated by the Linux image, HTTPS/PostgreSQL deployment, and encrypted backup/restore jobs; macOS tests and app builds still run on tag pushes but do not block this artifact.

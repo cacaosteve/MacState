@@ -4,9 +4,9 @@ MacState is a macOS fleet visibility project with a Swift agent, a Vapor/Postgre
 
 ## Before opening a change
 
-Use a current macOS and Xcode installation for the Swift packages, app builds, and launchd integration checks. The server package and deployment tests also run in GitHub Actions on macOS and Linux.
+Use a current macOS and Xcode installation for the Swift packages, app builds, and launchd integration checks. GitHub Actions is disabled for this repository and the workflow is manual-dispatch-only in source; run these checks locally.
 
-Run the same core checks as CI from the repository root:
+Run the core checks from the repository root:
 
 ```sh
 swift test
