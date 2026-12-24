@@ -27,6 +27,21 @@ class DevelopmentDirectoryTests(unittest.TestCase):
         self.assertEqual(path.stat().st_mode & 0o777, 0o700)
         self.assertEqual(path.stat().st_uid, os.getuid())
 
+    def test_linux_directory_uses_private_data_home_and_creates_missing_parents(self):
+        path = self.module.development_directory(home=self.home / 'linux-home', platform='linux')
+        self.assertEqual(path, self.home / 'linux-home' / '.local' / 'share' / 'MacStateDev')
+        self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(path.stat().st_uid, os.getuid())
+
+    def test_refuses_symlinked_parent(self):
+        linux_home = self.home / 'linux-home'
+        (linux_home / '.local').mkdir(parents=True)
+        outside = self.home / 'outside'
+        outside.mkdir(mode=0o700)
+        (linux_home / '.local' / 'share').symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(RuntimeError):
+            self.module.development_directory(home=linux_home, platform='linux')
+
     def test_refuses_existing_symlink(self):
         path = self.home / 'Library' / 'Application Support' / 'MacStateDev'
         path.symlink_to(self.home, target_is_directory=True)
