@@ -7,6 +7,11 @@
 - The first tag run (`v0.1.0-alpha.1`) passed both CI suites but exposed that the publish job had not checked out the source tree. The workflow now checks out source before Buildx. A repeat run on `v0.1.0-alpha.2` passed the full Linux image, HTTPS/PostgreSQL, and SFTP backup/restore job. Its macOS job remained queued without a runner, so the tag-gated publish job did not run. The checkout fix is on `main`; the next tag run will verify publication with the corrected gate.
 - The `v0.1.0-alpha.3` QEMU-based publish step stalled after about 41 minutes, with logs showing only 1,477 of roughly 1,800 Swift build tasks complete. It was canceled after replacing that path with parallel native amd64 and arm64 runners.
 
+## Administrator invite retention, December 24, 2026
+
+- Terminal invitations older than 365 days are pruned at startup and before a new invitation is created. Active invites are never removed by this retention rule.
+- The disposable Postgres integration seeds old expired and consumed invites, a recent consumed invite, and an old invite that is still active. Creating another invite prunes only the two old terminal rows. `swift test --package-path Server` passed 73 tests, and the full `scripts/selfhost-test.py --image macstate-server:invite-retention-test --skip-agent-tls-check` integration passed all scenarios.
+
 ## Native multi-architecture image publishing, December 24, 2026
 
 - The `v0.1.0-alpha.4` tag passed the macOS suite and both app builds, plus the Linux image, HTTPS/PostgreSQL integration, and encrypted backup/restore checks. Native amd64 and arm64 publication jobs passed, and the manifest job assembled the release tags and verified both architectures.

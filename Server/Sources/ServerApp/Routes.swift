@@ -533,6 +533,7 @@ func registerRoutes(_ app: Application, web: WebConfiguration, alertWebhookEnabl
         let expires = Date().addingTimeInterval(AdministratorInvites.lifetime)
         try await req.db.transaction { db in
             guard let sql = db as? SQLDatabase else { throw Abort(.internalServerError) }
+            try await AdministratorInvites.prune(on: db)
             try await AdministratorAccess.lock(sql)
             let mfaPolicy = try await AdministratorMFAPolicy.current(on: db, lock: true)
             guard role != "administrator" || !mfaPolicy.required else {

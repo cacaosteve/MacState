@@ -64,6 +64,16 @@ struct AdministratorInviteSummary {
 
 enum AdministratorInvites {
     static let lifetime: TimeInterval = 24 * 60 * 60
+    static let retentionDays = 365
+
+    static func prune(on db: Database) async throws {
+        guard let sql = db as? SQLDatabase else { throw Abort(.internalServerError) }
+        try await sql.raw("""
+            DELETE FROM administrator_invites
+            WHERE created_at < now() - (\(bind: retentionDays) * interval '1 day')
+              AND (consumed_at IS NOT NULL OR revoked_at IS NOT NULL OR expires_at <= now())
+            """).run()
+    }
 
     static func recent(on db: Database) async throws -> [AdministratorInviteSummary] {
         guard let sql = db as? SQLDatabase else { throw Abort(.internalServerError) }

@@ -140,7 +140,7 @@ enum Pages {
         \(mfaPolicySection)
         \(inviteSection)
         <section class="card"><h2>Accounts</h2><ul class="tokens">\(rows)</ul><p class="muted note">Viewers have read-only fleet access and can change their own password. Administrators can change another account’s role or disable and re-enable it; at least one active administrator must remain. \(mfaRequired ? "Administrators must keep MFA enabled while the server requirement is active." : "Administrators can opt into MFA under Account.")</p></section>
-        <section class="card"><h2>Recent invitations</h2>\(invitationRows.isEmpty ? "<p class=\"empty\">No administrator invitations.</p>" : "<ul class=\"tokens\">\(invitationRows)</ul>")<p class="muted note">Latest 100 invitations. Raw tokens are never stored or shown again after creation.</p></section>
+        <section class="card"><h2>Recent invitations</h2>\(invitationRows.isEmpty ? "<p class=\"empty\">No administrator invitations.</p>" : "<ul class=\"tokens\">\(invitationRows)</ul>")<p class="muted note">Latest 100 invitations. Terminal invitations expire from history after 365 days. Raw tokens are never stored or shown again after creation.</p></section>
         \(accessHistorySection)
         """, csrf: token)
     }

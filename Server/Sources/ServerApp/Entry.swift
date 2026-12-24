@@ -133,6 +133,9 @@ func configure(_ app: Application) async throws {
     try await app.db.transaction { db in
         try await EnrollmentRetention.pruneExpired(on: db)
     }
+    try await app.db.transaction { db in
+        try await AdministratorInvites.prune(on: db)
+    }
     try await MFAEncryptionKey.validateAtStartup(mfaEncryptionKey, on: app.db)
     if try await Administrator.query(on: app.db).first() == nil {
         guard let email = Environment.get("ADMIN_EMAIL"), let password = bootstrapPassword,

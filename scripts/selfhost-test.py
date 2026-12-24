@@ -229,6 +229,36 @@ with tempfile.TemporaryDirectory(prefix='selfhost-test-',dir=development_directo
         recovery_codes=re.findall(r'<li><code>([A-F0-9]{4}(?:-[A-F0-9]{4}){5})</code></li>',page)
         assert len(recovery_codes)==10 and len(set(recovery_codes))==10
         print('PASS: administrator MFA setup encrypts the seed and displays ten unique recovery codes once')
+        old_expired,old_consumed,recent_consumed,old_active=[str(uuid.uuid4()) for _ in range(4)]
+        run(['exec','-T','database','psql','-U','macstate','-d','macstate','-c',f"""
+            INSERT INTO administrator_invites (id,email,role,token_hash,created_by,created_at,expires_at,consumed_at)
+            SELECT '{old_expired}','old-expired@macstate.invalid','viewer',repeat('c',64),id,
+                now()-interval '366 days',now()-interval '365 days',NULL FROM administrators WHERE email='test@macstate.invalid';
+            INSERT INTO administrator_invites (id,email,role,token_hash,created_by,created_at,expires_at,consumed_at)
+            SELECT '{old_consumed}','old-consumed@macstate.invalid','viewer',repeat('d',64),id,
+                now()-interval '366 days',now()-interval '365 days',now()-interval '365 days' FROM administrators WHERE email='test@macstate.invalid';
+            INSERT INTO administrator_invites (id,email,role,token_hash,created_by,created_at,expires_at,consumed_at)
+            SELECT '{recent_consumed}','recent-consumed@macstate.invalid','viewer',repeat('e',64),id,
+                now()-interval '2 days',now()-interval '1 day',now()-interval '1 day' FROM administrators WHERE email='test@macstate.invalid';
+            INSERT INTO administrator_invites (id,email,role,token_hash,created_by,created_at,expires_at)
+            SELECT '{old_active}','old-active@macstate.invalid','viewer',repeat('f',64),id,
+                now()-interval '366 days',now()+interval '1 day' FROM administrators WHERE email='test@macstate.invalid';
+            """])
+        code,page,_=web.request('/administrators'); assert code==200
+        csrf=re.search(r'name="csrf" value="([a-f0-9]+)"',page).group(1)
+        code,_,_=web.request('/administrators/invites',dict(csrf=csrf,email='retention-trigger@macstate.invalid',role='viewer'),headers,True)
+        assert code==200
+        invite_retention=run(['exec','-T','database','psql','-U','macstate','-d','macstate','-tA','-c',f"""
+            SELECT NOT EXISTS (SELECT 1 FROM administrator_invites WHERE id IN ('{old_expired}','{old_consumed}'))
+              AND EXISTS (SELECT 1 FROM administrator_invites WHERE id='{recent_consumed}')
+              AND EXISTS (SELECT 1 FROM administrator_invites WHERE id='{old_active}' AND expires_at>now());
+            """]).stdout.strip()
+        assert invite_retention=='t', 'Invite pruning must remove only terminal rows older than 365 days'
+        trigger_id=run(['exec','-T','database','psql','-U','macstate','-d','macstate','-tA','-c',
+            "SELECT id FROM administrator_invites WHERE email='retention-trigger@macstate.invalid';"]).stdout.strip()
+        assert re.fullmatch(r'[a-f0-9-]{36}',trigger_id)
+        code,_,_=web.request('/administrators/invites/'+trigger_id+'/revoke',dict(csrf=csrf),headers,True); assert code==303
+        print('PASS: invite pruning removes terminal records older than 365 days while retaining recent and active invites')
         code,page,_=web.request('/administrators'); assert code==200
         csrf=re.search(r'name="csrf" value="([a-f0-9]+)"',page).group(1)
         code,invite_page,_=web.request('/administrators/invites',dict(csrf=csrf,
