@@ -9,6 +9,11 @@
 - Added `scripts/validate-local.sh` to run the agent and server Swift suites, Python tests, launchd/XPC lab, app smoke test, and unsigned standard and Endpoint Security Xcode builds locally. `--self-host` opts into the Docker/OrbStack server image and disposable HTTPS/PostgreSQL integration, including the 10,000-device traversal.
 - Ran `./scripts/validate-local.sh` successfully: 53 agent/core Swift tests, 79 server tests, 184 Python tests (one platform-specific skip), the live launchd/XPC lab, app lifecycle smoke test, and both Xcode builds passed. No GitHub runner was used. Xcode output is quieted to keep local logs readable.
 
+## Local database credential recovery guard, December 24, 2026
+
+- Added a fail-closed preflight for first setup when `.local/runtime.json` is absent. It inspects all Compose projects and labeled volumes before creating credentials, and refuses if the existing project or volume may contain an initialized database. It also refuses if Docker cannot confirm both are absent.
+- Seven focused unit tests passed for existing and absent projects, orphaned volumes, malformed listings, and Docker failures. Running the guard against this Mac's active project with a synthetic missing-runtime path correctly refused credential generation. The actual local runtime files were present, so the documented startup used those credentials, restore-verified the existing database, and started the server. The fleet LaunchAgent then retried its durable pending batch: status returned `Connected`, the pending file cleared, and the database recorded a fresh report with all four required posture fields present.
+
 ## Self-hosted server image release path, December 24, 2026
 
 - The tag-gated workflow is configured to publish `ghcr.io/cacaosteve/macstate-server` for `linux/amd64` and `linux/arm64`, with a version tag for every release and major.minor plus `latest` tags for stable releases. It requests build provenance and an SBOM. The server-only image is gated by the Linux image, HTTPS/PostgreSQL deployment, and encrypted backup/restore jobs; macOS tests and app builds still run on tag pushes but do not block this artifact.
