@@ -7,6 +7,7 @@ import hashlib
 import http.cookiejar
 import hmac
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import csv
 
 root=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(root/'scripts'))
@@ -695,6 +697,43 @@ assert statuses[:30]==[403]*30 and statuses[30]==429, statuses
         code,alerts,_=restored.request('/alerts?category=security')
         assert code==200 and 'FileVault status is unknown (command failed)' in alerts
         assert 'Confirm the macOS status command is available' in alerts
+        # Exercise all timeline consumers at the CSV export's 10,000-device
+        # limit. A single SQL set insert keeps this integration test fast and
+        # the disposable database is removed by this script's finally block.
+        baseline_devices=int(run(['exec','-T','database','psql','-U','macstate','-d','macstate','-tA','-c',
+                                  'SELECT count(*) FROM devices;']).stdout.strip())
+        scale_count=10_000-baseline_devices
+        assert scale_count>0
+        run(['exec','-T','database','psql','-U','macstate','-d','macstate','-v','ON_ERROR_STOP=1','-c',
+             "INSERT INTO devices (id,name,platform_version,token_hash,enrolled_at) "
+             "SELECT md5('fleet-scale-'||n)::uuid,'Fleet scale '||lpad(n::text,5,'0'),'15.0',"
+             "md5('fleet-token-'||n)||md5('fleet-token-suffix-'||n),"
+             "'2020-01-01 00:00:00+00'::timestamptz+(n/100)*interval '1 second' "
+             f'FROM generate_series(0,{scale_count-1}) AS scale(n);'])
+        index_def=run(['exec','-T','database','psql','-U','macstate','-d','macstate','-tA','-c',
+                       "SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND indexname='devices_enrollment_timeline_idx';"]).stdout.strip()
+        assert 'enrolled_at' in index_def and 'id' in index_def, index_def
+        expected_devices=int(run(['exec','-T','database','psql','-U','macstate','-d','macstate','-tA','-c',
+                                  'SELECT count(*) FROM devices;']).stdout.strip())
+        assert expected_devices==baseline_devices+scale_count==10_000
+        last_page=(expected_devices+99)//100
+        started=time.monotonic()
+        code,last_dashboard,_=restored.request('/?page='+str(last_page))
+        dashboard_seconds=time.monotonic()-started
+        assert code==200 and 'Fleet scale 00000' in last_dashboard, 'Last dashboard page skipped the oldest device'
+        started=time.monotonic()
+        code,inventory,_=restored.request('/inventory.csv')
+        inventory_seconds=time.monotonic()-started
+        inventory_rows=list(csv.reader(io.StringIO(inventory)))
+        inventory_ids=[row[0] for row in inventory_rows[1:]]
+        assert code==200 and len(inventory_rows)==expected_devices+1 and len(set(inventory_ids))==expected_devices, \
+            'Keyset inventory export skipped or duplicated a device'
+        started=time.monotonic()
+        code,last_alerts,_=restored.request('/alerts?page='+str(last_page))
+        alerts_seconds=time.monotonic()-started
+        assert code==200 and 'Fleet scale 00000' in last_alerts, 'Last alert page skipped the oldest device'
+        print(f'PASS: 10,000-device dashboard, alert, and CSV traversal preserved the oldest device; '
+              f'last dashboard {dashboard_seconds:.2f}s, CSV {inventory_seconds:.2f}s, alerts {alerts_seconds:.2f}s')
         print('PASS: private self-host stack enforces HTTPS, preserves its database across restart, and supports retryable enrollment')
         print('PASS: restore-verified backup worked with broken TLS; isolated rehearsal verified an enrolled device and left active DB config unchanged')
         print('PASS: proxy recreation picked up a renewed certificate and key')

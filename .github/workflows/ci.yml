@@ -1,8 +1,9 @@
 name: CI
 
 on:
-  push:
-  pull_request:
+  # Run only when an operator explicitly starts CI. This repository's
+  # GitHub workflow is also disabled in repository settings to avoid spending
+  # hosted-runner minutes on ordinary pushes.
   workflow_dispatch:
 
 permissions:

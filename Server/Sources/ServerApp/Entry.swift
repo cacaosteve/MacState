@@ -109,6 +109,7 @@ func configure(_ app: Application) async throws {
     app.migrations.add(AddMinimumAgentVersion())
     app.migrations.add(AddEnrollmentDevice())
     app.migrations.add(AddCheckInTimelineIndex())
+    app.migrations.add(AddDeviceTimelineIndex())
     app.migrations.add(AddReportFreshness())
     app.migrations.add(CreateRepairHistory())
     app.migrations.add(CreatePolicyHistory())

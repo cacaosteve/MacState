@@ -258,6 +258,16 @@ struct AddCheckInTimelineIndex: AsyncMigration {
         try await sql.raw("DROP INDEX IF EXISTS check_in_receipts_device_received_idx").run()
     }
 }
+struct AddDeviceTimelineIndex: AsyncMigration {
+    func prepare(on db: Database) async throws {
+        guard let sql = db as? SQLDatabase else { throw Abort(.internalServerError) }
+        try await sql.raw("CREATE INDEX IF NOT EXISTS devices_enrollment_timeline_idx ON devices (enrolled_at DESC, id DESC)").run()
+    }
+    func revert(on db: Database) async throws {
+        guard let sql = db as? SQLDatabase else { throw Abort(.internalServerError) }
+        try await sql.raw("DROP INDEX IF EXISTS devices_enrollment_timeline_idx").run()
+    }
+}
 struct CreateControlPlane: AsyncMigration {
     func prepare(on db: Database) async throws {
         try await db.schema(Administrator.schema).id().field("email", .string, .required)

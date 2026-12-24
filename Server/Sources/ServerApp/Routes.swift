@@ -117,13 +117,12 @@ func fleetAlerts(on db: Database, policy: PosturePolicy, page: Int,
     let groupByID = Dictionary(uniqueKeysWithValues: groups.compactMap { group in group.id.map { ($0, group) } })
     let batchSize = 25
     let first = (page - 1) * 100
-    var offset = 0
+    var cursor: DeviceTimeline.Cursor?
     var count = 0
     var entries = [FleetAlert]()
     var hasher = SHA256()
     while true {
-        let batch = try await Device.query(on: db).sort(\.$enrolledAt, .descending)
-            .sort(\.$id, .descending).range(offset..<(offset + batchSize)).all()
+        let batch = try await DeviceTimeline.batch(on: db, after: cursor, limit: batchSize)
         for device in batch {
             let effectivePolicy: any PostureRequirementSet = device.policyGroupID.flatMap { groupByID[$0] } ?? policy
             let issues = Pages.activeIssues(device, policy: effectivePolicy, now: now)
@@ -140,8 +139,8 @@ func fleetAlerts(on db: Database, policy: PosturePolicy, page: Int,
             }
             count += 1
         }
-        if batch.count < batchSize { break }
-        offset += batchSize
+        guard batch.count == batchSize, let last = batch.last else { break }
+        cursor = try DeviceTimeline.Cursor(last)
     }
     let fingerprint = hasher.finalize().map { String(format: "%02x", $0) }.joined()
     return FleetAlertPage(total: count, entries: entries, fingerprint: fingerprint)

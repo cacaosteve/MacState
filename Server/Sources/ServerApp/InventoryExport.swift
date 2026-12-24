@@ -44,19 +44,20 @@ enum InventoryExport {
             let groupByID = Dictionary(uniqueKeysWithValues: groups.compactMap { group in group.id.map { ($0, group) } })
             var output = line(header)
             var byteCount = output.utf8.count
-            var offset = 0
+            var emitted = 0
+            var cursor: DeviceTimeline.Cursor?
             while true {
-                let devices = try await Device.query(on: transaction).sort(\.$enrolledAt, .descending)
-                    .sort(\.$id, .descending).range(offset..<(offset + 100)).all()
+                let devices = try await DeviceTimeline.batch(on: transaction, after: cursor, limit: 100)
                 for device in devices {
-                    guard offset < maxDevices else { throw Abort(.payloadTooLarge, reason: "Inventory exceeds export limit") }
+                    guard emitted < maxDevices else { throw Abort(.payloadTooLarge, reason: "Inventory exceeds export limit") }
                     let item = row(device, policy: policy, groups: groupByID, now: now)
                     byteCount += item.utf8.count
                     guard byteCount <= maxBytes else { throw Abort(.payloadTooLarge, reason: "Inventory exceeds export limit") }
                     output += item
-                    offset += 1
+                    emitted += 1
                 }
                 if devices.count < 100 { break }
+                if let last = devices.last { cursor = try DeviceTimeline.Cursor(last) }
             }
             return output
         }
