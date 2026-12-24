@@ -7,6 +7,11 @@ import tempfile
 
 root = Path(__file__).resolve().parent.parent
 script = root / 'scripts/install-dev.sh'
+installer_source = (root / 'scripts/install.sh').read_text()
+lock_section = installer_source.split('lock="$base/.install-lock"', 1)[1].split('\nstage=', 1)[0]
+assert 'MACSTATE_INSTALL_LOCK_HELD' in lock_section
+assert 'Legacy install lock needs manual review' not in lock_section, \
+    'The persistent lock acquired by install.sh must not be rejected as a legacy lock'
 with tempfile.TemporaryDirectory(prefix='macstate-install-dev-test-') as temporary:
     fixture = Path(temporary)
     scripts = fixture / 'scripts'; scripts.mkdir()

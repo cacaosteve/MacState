@@ -23,7 +23,10 @@ recover_install_transaction() {
     local backup version manifest committed loaded loaded_seen name existed old_hash new_hash current target i rollback_failed seen
     local targets=("$daemon" "$base/bin/macstate" "$base/config.json" "$plist")
     local names=(macstated macstate config.json job.plist)
-    local leftovers=("$base"/.install-rollback.*)
+    local leftovers=() candidate
+    for candidate in "$base"/.install-rollback.*; do
+        [[ -e "$candidate" || -L "$candidate" ]] && leftovers+=("$candidate")
+    done
     (( ${#leftovers[@]} )) || return 0
     (( ${#leftovers[@]} == 1 )) || { printf 'Multiple install journals need manual review.\n' >&2; return 1; }
     backup="${leftovers[0]}"

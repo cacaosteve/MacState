@@ -39,9 +39,6 @@ if [[ "${MACSTATE_INSTALL_LOCK_HELD:-0}" != 1 ]]; then
     }
     exec /usr/bin/lockf -k -t 0 "$lock" /usr/bin/env MACSTATE_INSTALL_LOCK_HELD=1 /bin/bash "$PWD/$0" "$@"
 fi
-if [[ -e "$base/.install-lock" || -L "$base/.install-lock" ]]; then
-    echo "Legacy install lock needs manual review: $base/.install-lock" >&2; exit 1
-fi
 stage=''
 cleanup_install() {
     if [[ -n "$stage" ]]; then /bin/rm -rf "$stage"; fi

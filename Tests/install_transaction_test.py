@@ -79,6 +79,13 @@ test ! -e "$TEST_STATE/fail-health"
                    str(self.plist), str(self.launchctl)]
         return subprocess.run(command, env=dict(os.environ, TEST_STATE=str(self.state)), capture_output=True, text=True)
 
+    def test_recovery_is_noop_when_no_rollback_journal_exists(self):
+        result = self.run_recovery()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name, target in self.files.items():
+            self.assertEqual(target.read_text(), 'old ' + name)
+        self.assertTrue((self.state / 'running').exists())
+
     def test_success_publishes_matching_set_and_preserves_state(self):
         result = self.run_transaction()
         self.assertEqual(result.returncode, 0, result.stderr)
