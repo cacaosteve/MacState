@@ -488,7 +488,7 @@ with tempfile.TemporaryDirectory(prefix='selfhost-test-',dir=development_directo
              'UPDATE posture_policy SET require_filevault=true, require_firewall=true;'])
         batch=dict(batchID=str(uuid.uuid4()),observedAt=datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00','Z'),
             policy=dict(identifier='managed-file-v1',revision=1),
-            report=dict(protocolVersion=1,observation=dict(compliant=True,reasons=[]),repaired=False,events=[],
+            report=dict(protocolVersion=1,agentVersion='0.1.0',observation=dict(compliant=True,reasons=[]),repaired=False,events=[],
                 posture=dict(macOSVersion='15.4',hardwareModel='MacBookPro18,2',fileVault='unknown',firewall='unknown',
                     probeDiagnostics=dict(hardwareModel='reported',fileVault='timedOut',firewall='outputTooLarge'))))
         auth={'Authorization':'Bearer '+credential}
@@ -503,7 +503,12 @@ with tempfile.TemporaryDirectory(prefix='selfhost-test-',dir=development_directo
         changed_batch['report']['posture']=dict(batch['report']['posture'])
         changed_batch['report']['posture']['probeDiagnostics']=dict(batch['report']['posture']['probeDiagnostics'])
         changed_batch['report']['posture']['probeDiagnostics']['fileVault']='commandFailed'
+        changed_batch['report']['agentVersion']='0.2.0'
         code,_,_=api.request('/api/v1/check-ins',changed_batch,auth); assert code==200
+        version_history=run(['exec','-T','database','psql','-U','macstate','-d','macstate','-tA','-c',
+            "SELECT latest_report::jsonb->'postureChanges' @> '[{\"field\":\"MacState agent version\",\"previous\":\"0.1.0\",\"current\":\"0.2.0\"}]' FROM devices WHERE id='"+device['deviceID']+"';"]).stdout.strip()
+        assert version_history=='t', 'A reported MacState agent upgrade was not retained in device history'
+        print('PASS: device history records a reported MacState agent upgrade across check-ins')
         code,summary_body,_=web.request('/alerts/summary'); assert code==200
         updated_fingerprint=json.loads(summary_body)['fingerprint']
         assert updated_fingerprint!=original_fingerprint, 'A changed probe failure did not change the fleet alert fingerprint'
