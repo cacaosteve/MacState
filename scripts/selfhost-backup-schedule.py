@@ -335,7 +335,7 @@ def recent_backup_status(directory, *, now=None):
 
 def status(*, path=None, backup_directory=None, run=subprocess.run, now=None):
     target=Path(path or agent_path()).absolute()
-    if not target.exists():
+    if not os.path.lexists(target):
         backup_ok,backup_message=recent_backup_status(backup_directory,now=now) if backup_directory else (False,'Last scheduled run: unavailable.')
         return False,'Daily backup LaunchAgent is not installed.\n'+backup_message,backup_ok
     init.require_private(target)

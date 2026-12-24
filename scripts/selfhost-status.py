@@ -4,6 +4,7 @@ import argparse
 import datetime as dt
 import importlib.util
 import json
+import os
 from pathlib import Path
 import socket
 import ssl
@@ -28,11 +29,11 @@ def scheduled_backup_status(directory, *, runner=subprocess.run, now=None):
     try:
         loaded,detail,backup_ok=backup_schedule.status(path=target,backup_directory=directory,
                                                        run=runner,now=now)
-        configured=target.exists()
+        configured=os.path.lexists(target)
         return {'available':True,'configured':configured,'healthy':bool(loaded and backup_ok),
                 'detail':detail}
     except (OSError,ValueError,subprocess.SubprocessError):
-        return {'available':True,'configured':target.exists(),'healthy':False,
+        return {'available':True,'configured':os.path.lexists(target),'healthy':False,
                 'detail':'Could not safely read scheduled backup status.'}
 
 def parse_compose_status(output):

@@ -520,7 +520,7 @@ The server and actual demo sync job are left running for use. This is local deve
 ## Self-host backup visibility, December 24, 2026
 
 - The combined self-host status output now reports whether the optional daily backup LaunchAgent is installed, its load state and most recent restore-verified archive, plus whether encrypted off-site settings are configured. On non-macOS hosts it reports the LaunchAgent check as unavailable. Backup state stays separate from core service readiness because scheduling is optional and currently requires a macOS user session.
-- Added tests for an unconfigured backup, a configured but failed/unloaded backup, and the unsupported-host result. The focused status suite passed all 7 tests and full Python discovery passed all 173 tests; Python compilation and `git diff --check` passed. A live status check was not possible because this checkout's expected `/Users/steve/MacStateServer/config.env` does not exist.
+- Added tests for an unconfigured backup, a configured but failed/unloaded backup, the unsupported-host result, and a dangling LaunchAgent symlink. Backup status now uses a lexical path-existence check so a dangling symlink is rejected rather than reported as absent. The focused status suite passed 7 tests, the backup scheduler suite passed 16 tests, and full Python discovery passed all 174 tests; Python compilation and `git diff --check` passed. A live status check was not possible because this checkout's expected `/Users/steve/MacStateServer/config.env` does not exist.
 
 ## Clearer daemon upgrade command, December 24, 2026
 

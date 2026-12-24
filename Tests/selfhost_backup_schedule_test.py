@@ -87,6 +87,14 @@ class SelfHostBackupScheduleTests(unittest.TestCase):
         missing,message,backup_ok=schedule.status(path=self.root/'missing.plist',backup_directory=self.directory,run=runner)
         self.assertFalse(missing); self.assertIn('not installed',message); self.assertFalse(backup_ok)
 
+    def test_status_rejects_dangling_launchagent_symlink_instead_of_reporting_missing(self):
+        target=self.root/'LaunchAgents'/(schedule.LABEL+'.plist')
+        target.parent.mkdir(mode=0o700)
+        target.symlink_to(self.root/'missing-target')
+        with self.assertRaisesRegex(ValueError,'Secret directory and files must be private'):
+            schedule.status(path=target,backup_directory=self.directory,
+                run=lambda *a,**k:subprocess.CompletedProcess([],1,'',''))
+
     def test_status_reports_offsite_configuration_from_installed_launchagent(self):
         target=schedule.write_agent(self.root/'LaunchAgents'/(schedule.LABEL+'.plist'),
             schedule.build_plist(self.config,docker_path='/usr/local/bin/docker',
