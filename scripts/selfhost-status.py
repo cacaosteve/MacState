@@ -17,6 +17,23 @@ root=Path(__file__).resolve().parent.parent
 CERTIFICATE_RENEWAL_WARNING_DAYS=30
 spec=importlib.util.spec_from_file_location('macstate_selfhost_compose',root/'scripts/selfhost-compose.py')
 compose=importlib.util.module_from_spec(spec); spec.loader.exec_module(compose)
+backup_spec=importlib.util.spec_from_file_location('macstate_selfhost_backup_schedule',root/'scripts/selfhost-backup-schedule.py')
+backup_schedule=importlib.util.module_from_spec(backup_spec); backup_spec.loader.exec_module(backup_schedule)
+
+def scheduled_backup_status(directory, *, runner=subprocess.run, now=None):
+    if sys.platform!='darwin':
+        return {'available':False,'configured':None,'healthy':None,
+                'detail':'LaunchAgent backup status is available only on macOS hosts.'}
+    target=backup_schedule.agent_path()
+    try:
+        loaded,detail,backup_ok=backup_schedule.status(path=target,backup_directory=directory,
+                                                       run=runner,now=now)
+        configured=target.exists()
+        return {'available':True,'configured':configured,'healthy':bool(loaded and backup_ok),
+                'detail':detail}
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return {'available':True,'configured':target.exists(),'healthy':False,
+                'detail':'Could not safely read scheduled backup status.'}
 
 def parse_compose_status(output):
     value=output.strip()
@@ -69,7 +86,7 @@ def probe_health(origin, *, ca_file=None, timeout=5):
         return False, 'endpoint is unreachable or returned invalid TLS'
 
 def collect(config, *, runner=subprocess.run, health=probe_health, now=None, ca_file=None,
-            peer_certificate=presented_certificate_expiry):
+            peer_certificate=presented_certificate_expiry, backup_check=scheduled_backup_status):
     path,values=compose.load_config(config)
     command=[sys.executable,str(root/'scripts/selfhost-compose.py'),'--config',str(path),
              '--','ps','--format','json']
@@ -102,13 +119,14 @@ def collect(config, *, runner=subprocess.run, health=probe_health, now=None, ca_
         except (OSError,UnicodeError,ValueError): webhook={'enabled':True,'valid':False}
     else:
         webhook={'enabled':False,'valid':True}
+    backup=backup_check(path.parent,runner=runner,now=now)
     required={'database','control','proxy'}
     by_name={item['service']:item for item in services}
     containers_ok=(required.issubset(by_name) and all(by_name[name]['state']=='running' for name in required)
                    and by_name['database']['health']=='healthy')
     return {'project':values['MACSTATE_PROJECT_NAME'],'services':services,
             'composeError':compose_error,'httpsHealthy':reachable,'healthDetail':health_detail,
-            'certificate':certificate,'webhook':webhook,
+            'certificate':certificate,'webhook':webhook,'backup':backup,
             'ok':compose_error is None and containers_ok and reachable and certificate['valid']
                  and not certificate['renewalDue'] and webhook['valid']}
 
@@ -144,6 +162,14 @@ def render(report):
     hook=report['webhook']
     lines.append('Alert webhook: '+('enabled; private secret valid' if hook['enabled'] and hook['valid'] else
                                    'enabled; secret invalid' if hook['enabled'] else 'disabled'))
+    backup=report['backup']
+    if not backup['available']:
+        lines.append('Scheduled backup: status unavailable on this host (macOS LaunchAgent required)')
+    elif not backup['configured']:
+        lines.append('Scheduled backup: not installed ('+backup['detail'].replace('\n','; ')+')')
+    else:
+        lines.append('Scheduled backup: '+('healthy' if backup['healthy'] else 'attention needed')+
+                     ' ('+backup['detail'].replace('\n','; ')+')')
     lines.append('Overall: '+('ready' if report['ok'] else 'attention needed'))
     return '\n'.join(lines)
 

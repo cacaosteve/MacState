@@ -517,6 +517,11 @@ The server and actual demo sync job are left running for use. This is local deve
 - Added decoding tests for code identity and for previously persisted records without the new optional fields. The full Swift suite passed 122 tests, the Endpoint Security Xcode scheme built successfully without signing, the SwiftUI app smoke test passed, and `git diff --check` passed. Apple documents these properties as the identifier and team used to sign the process: https://developer.apple.com/documentation/endpointsecurity/es_process_t/signing_id and https://developer.apple.com/documentation/endpointsecurity/es_process_t/team_id.
 - Signing identity adds attribution context; it does not establish that the code is trusted or provide a policy verdict. The activity stream remains local to the Mac and is not sent to the fleet server.
 
+## Self-host backup visibility, December 24, 2026
+
+- The combined self-host status output now reports whether the optional daily backup LaunchAgent is installed, its load state and most recent restore-verified archive, plus whether encrypted off-site settings are configured. On non-macOS hosts it reports the LaunchAgent check as unavailable. Backup state stays separate from core service readiness because scheduling is optional and currently requires a macOS user session.
+- Added tests for an unconfigured backup, a configured but failed/unloaded backup, and the unsupported-host result. The focused status suite passed all 7 tests and full Python discovery passed all 173 tests; Python compilation and `git diff --check` passed. A live status check was not possible because this checkout's expected `/Users/steve/MacStateServer/config.env` does not exist.
+
 ## Clearer daemon upgrade command, December 24, 2026
 
 - The low-level root installer now says that it installs existing `.stage` artifacts without building and points to `./scripts/install-dev.sh` for a full current-source upgrade. The high-level wrapper passes an explicit environment marker so the low-level script only omits this warning when invoked through that wrapper; it still builds and prepares as the logged-in user before requesting sudo.

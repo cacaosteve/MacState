@@ -44,9 +44,12 @@ class SelfHostStatusTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command,0,output,'')
             report=status.collect(config,runner=run,
                 health=lambda origin,ca_file=None:(True,'healthy'),
-                now=datetime(2029,12,31,tzinfo=timezone.utc))
+                now=datetime(2029,12,31,tzinfo=timezone.utc),
+                backup_check=lambda directory,runner,now:{'available':True,'configured':False,
+                    'healthy':None,'detail':'Daily backup LaunchAgent is not installed.'})
             self.assertTrue(report['ok'])
             self.assertTrue(report['webhook']['valid'])
+            self.assertFalse(report['backup']['configured'])
             self.assertEqual(report['certificate']['daysRemaining'],90)
             self.assertFalse(report['certificate']['renewalDue'])
             output=status.render(report)
@@ -54,6 +57,33 @@ class SelfHostStatusTests(unittest.TestCase):
             self.assertIn('Alert webhook: enabled; private secret valid',output)
             self.assertNotIn(secret,output)
             self.assertNotIn('hidden-path',output)
+            self.assertIn('Scheduled backup: not installed',output)
+            self.assertIn('Daily backup LaunchAgent is not installed',output)
+
+    def test_scheduled_backup_status_distinguishes_unconfigured_failed_and_unsupported(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory=Path(folder)/'deployment'; directory.mkdir(mode=0o700)
+            target=Path(folder)/'LaunchAgents'/'com.macstate.selfhost.daily-backup.plist'
+            with mock.patch.object(status.sys,'platform','darwin'), \
+                 mock.patch.object(status.backup_schedule,'agent_path',return_value=target):
+                unconfigured=status.scheduled_backup_status(directory,runner=lambda *a,**k:None,
+                    now=datetime(2030,1,1,tzinfo=timezone.utc))
+                self.assertTrue(unconfigured['available'])
+                self.assertFalse(unconfigured['configured'])
+                self.assertFalse(unconfigured['healthy'])
+                target.parent.mkdir(mode=0o700)
+                target.write_text('fixture'); target.chmod(0o600)
+                with mock.patch.object(status.backup_schedule,'status',return_value=(False,
+                        'Daily backup LaunchAgent is installed but not loaded.\nLast scheduled run: failed.',False)):
+                    failed=status.scheduled_backup_status(directory,
+                        now=datetime(2030,1,1,tzinfo=timezone.utc))
+                self.assertTrue(failed['configured'])
+                self.assertFalse(failed['healthy'])
+                self.assertIn('Last scheduled run: failed',failed['detail'])
+            with mock.patch.object(status.sys,'platform','linux'):
+                unsupported=status.scheduled_backup_status(directory)
+            self.assertFalse(unsupported['available'])
+            self.assertIsNone(unsupported['healthy'])
 
     def test_reads_expiry_from_the_live_tls_peer(self):
         with tempfile.TemporaryDirectory() as folder:
