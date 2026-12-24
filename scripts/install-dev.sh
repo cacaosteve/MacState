@@ -7,5 +7,5 @@ if [[ $EUID -eq 0 ]]; then
 fi
 ./scripts/build.sh
 python3 scripts/prepare.py
-sudo -- ./scripts/install.sh
+sudo -- /usr/bin/env MACSTATE_PREPARED_INSTALL=1 ./scripts/install.sh
 printf 'MacState install or upgrade completed. Check it with ./scripts/macstate.sh status.\n'

@@ -84,7 +84,7 @@ Run the single development install or upgrade command as your normal account. It
 ./scripts/macstate.sh reconcile
 ```
 
-The lower-level steps remain available when you need to review or run them separately: `./scripts/build.sh`, `python3 scripts/prepare.py`, then `sudo ./scripts/install.sh`. The build scratch directory defaults to `~/Library/Caches/MacStateBuild`; set `MACSTATE_SCRATCH_PATH` to an absolute path to override it. Signed staging binaries still go to the ignored `.stage/bin/` directory.
+The lower-level steps remain available when you need to review or run them separately: `./scripts/build.sh`, `python3 scripts/prepare.py`, then `sudo ./scripts/install.sh`. The last command installs the existing `.stage` contents and does not build; it prints that distinction when used directly. The build scratch directory defaults to `~/Library/Caches/MacStateBuild`; set `MACSTATE_SCRATCH_PATH` to an absolute path to override it. Signed staging binaries still go to the ignored `.stage/bin/` directory.
 
 The installed CLI runs without sudo. The daemon accepts the configured operator UID only, including for status. Running the CLI as root will be rejected unless UID 0 was explicitly configured; do not prepare as root.
 

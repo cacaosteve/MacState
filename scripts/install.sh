@@ -3,6 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ $EUID -ne 0 ]]; then echo 'Run with sudo after build.sh and prepare.py.' >&2; exit 1; fi
 [[ -f .stage/system/config.json ]] || { echo 'Run python3 scripts/prepare.py as your normal user first.' >&2; exit 1; }
+if [[ "${MACSTATE_PREPARED_INSTALL:-0}" != 1 ]]; then
+    echo 'Installing existing .stage artifacts; this command does not rebuild. Use ./scripts/install-dev.sh to build and install the current source.' >&2
+fi
 source ./scripts/install-transaction.sh
 # This is intentionally an explicit, reviewable local installer. Not invoked by build/tests.
 base='/Library/Application Support/MacState'
