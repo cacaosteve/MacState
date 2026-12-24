@@ -2,10 +2,16 @@
 
 ## Self-hosted server image release path, December 24, 2026
 
-- The tag-gated workflow publishes `ghcr.io/cacaosteve/macstate-server` for `linux/amd64` and `linux/arm64`, with version and major.minor tags, plus `latest` for stable releases. It requests build provenance and an SBOM. The server-only image is gated by the Linux image, HTTPS/PostgreSQL deployment, and encrypted backup/restore jobs; macOS tests and app builds still run on tag pushes but do not block this artifact.
+- The tag-gated workflow is configured to publish `ghcr.io/cacaosteve/macstate-server` for `linux/amd64` and `linux/arm64`, with version and major.minor tags, plus `latest` for stable releases. It requests build provenance and an SBOM. The server-only image is gated by the Linux image, HTTPS/PostgreSQL deployment, and encrypted backup/restore jobs; macOS tests and app builds still run on tag pushes but do not block this artifact.
 - `python3 -m unittest discover -s Tests -p '*_test.py'` passed all 170 tests, including upgrade tests for pulling the image selected in private `config.env`, verifying that pull failure does not restart the deployment, and retaining the restore-verified pre-upgrade backup.
 - The first tag run (`v0.1.0-alpha.1`) passed both CI suites but exposed that the publish job had not checked out the source tree. The workflow now checks out source before Buildx. A repeat run on `v0.1.0-alpha.2` passed the full Linux image, HTTPS/PostgreSQL, and SFTP backup/restore job. Its macOS job remained queued without a runner, so the tag-gated publish job did not run. The checkout fix is on `main`; the next tag run will verify publication with the corrected gate.
 - The GHCR package has not yet been published. Before the first public release, a maintainer must set its package visibility to public.
+
+## Native multi-architecture image publishing, December 24, 2026
+
+- The `v0.1.0-alpha.3` tag passed the macOS suite and both app builds, plus the Linux image, HTTPS/PostgreSQL integration, and encrypted backup/restore checks. Its QEMU-based multi-architecture publishing step remained active for over 35 minutes without exposing intermediate logs, so no registry image or release was claimed.
+- Reworked the next attempt to build amd64 and arm64 on native GitHub-hosted runners in parallel, then assemble each release tag from the two architecture-specific images and inspect the resulting manifest for both architectures. Each architecture build retains provenance and SBOM generation. The source workflow and manifest assembly are not considered verified until a tag run completes successfully.
+- GitHub documents `ubuntu-24.04-arm` as available to public repositories in its [hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners). Actual package publication and public visibility remain pending.
 
 ## Bounded policy-service connections and request queue, December 24, 2026
 

@@ -78,17 +78,22 @@ jobs:
     name: Publish versioned server image
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [linux-server-image]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     steps:
       - name: Check out source
         uses: actions/checkout@v7
-
-      - name: Set up QEMU for arm64
-        uses: docker/setup-qemu-action@v4.4.0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4.4.1
@@ -100,7 +105,44 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Generate image tags and labels
+      - name: Build and publish native Linux server image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: Server/Dockerfile
+          platforms: linux/${{ matrix.architecture }}
+          push: true
+          tags: ghcr.io/cacaosteve/macstate-server:${{ github.ref_name }}-${{ matrix.architecture }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/cacaosteve/MacState
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: mode=max
+          sbom: true
+
+  publish-server-manifest:
+    name: Publish multi-architecture server manifest
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [publish-server-image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate release image tags
         id: metadata
         uses: docker/metadata-action@v6.2.0
         with:
@@ -110,16 +152,17 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
-      - name: Build and publish Linux server image
-        uses: docker/build-push-action@v7.4.0
-        with:
-          context: .
-          file: Server/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.metadata.outputs.tags }}
-          labels: ${{ steps.metadata.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: mode=max
-          sbom: true
+      - name: Assemble and verify multi-architecture image tags
+        env:
+          IMAGE: ghcr.io/cacaosteve/macstate-server
+          VERSION: ${{ github.ref_name }}
+          RELEASE_TAGS: ${{ steps.metadata.outputs.tags }}
+        run: |
+          set -euo pipefail
+          amd64_image="$IMAGE:$VERSION-amd64"
+          arm64_image="$IMAGE:$VERSION-arm64"
+          for tag in $RELEASE_TAGS; do
+            docker buildx imagetools create --tag "$tag" "$amd64_image" "$arm64_image"
+            docker buildx imagetools inspect --raw "$tag" |
+              jq -e '[.manifests[].platform.architecture | select(. == "amd64" or . == "arm64")] | unique == ["amd64", "arm64"]' >/dev/null
+          done

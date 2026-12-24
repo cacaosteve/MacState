@@ -39,7 +39,7 @@ python3 scripts/selfhost-init.py \
   --image ghcr.io/cacaosteve/macstate-server:0.1.0
 ```
 
-For automatic TLS, use the same `--image` option with `--automatic-tls`. The release workflow is configured to publish `linux/amd64` and `linux/arm64`; local arm64 has been validated, while amd64 awaits a native CI build. PostgreSQL and the TLS proxy remain separate Compose services.
+For automatic TLS, use the same `--image` option with `--automatic-tls`. The release workflow builds `linux/amd64` and `linux/arm64` on native runners, then assembles and checks the version and stable tags. PostgreSQL and the TLS proxy remain separate Compose services.
 
 For a public DNS deployment where ports 80 and 443 reach this host, use Caddy-managed certificates instead of supplying PEM files:
 
