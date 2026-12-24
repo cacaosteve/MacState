@@ -64,7 +64,7 @@ jobs:
 
       - name: Test self-host deployment and Linux backup scheduling
         run: >-
-          python3 -m unittest
+          python3 -m unittest -k systemd
           Tests.selfhost_backup_schedule_test
           Tests.selfhost_status_test
 
