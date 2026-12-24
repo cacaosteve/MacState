@@ -81,6 +81,12 @@ def systemd_quote(value):
         raise ValueError('systemd unit arguments cannot contain control characters')
     return '"'+value.replace('\\','\\\\').replace('"','\\"').replace('%','%%').replace('\t','\\t')+'"'
 
+def systemd_path(value):
+    value=str(value)
+    if any(character in value for character in '\0\n\r'):
+        raise ValueError('systemd paths cannot contain control characters')
+    return value.replace('\\','\\\\').replace('%','%%').replace(' ','\\x20').replace('\t','\\t')
+
 def build_plist(config, *, docker_path, python_path=sys.executable, offsite_repository=None, restic_password_file=None,
                 offsite_keep_daily=OFFSITE_KEEP_DAILY, offsite_keep_weekly=OFFSITE_KEEP_WEEKLY,
                 offsite_keep_monthly=OFFSITE_KEEP_MONTHLY):
@@ -128,7 +134,7 @@ def build_systemd_units(config, *, docker_path, python_path=sys.executable, rest
         '',
         '[Service]',
         'Type=oneshot',
-        'WorkingDirectory='+systemd_quote(root),
+        'WorkingDirectory='+systemd_path(root),
         'Environment='+systemd_quote('HOME='+str(Path.home())),
         'Environment='+systemd_quote('PATH='+':'.join(search_path)),
         'UMask=0077',

@@ -66,7 +66,7 @@ class SelfHostBackupScheduleTests(unittest.TestCase):
         self.assertIn('ProtectSystem=full',service)
         self.assertIn('NoNewPrivileges=true',service)
         self.assertIn('Environment="PATH=/opt/docker/bin:/opt/restic/bin:',service)
-        self.assertIn('ExecStart="/usr/bin/python3"',service)
+        self.assertIn('ExecStart="'+str(Path('/usr/bin/python3').resolve())+'"',service)
         self.assertIn('--config',service); self.assertIn(str(self.config),service)
         self.assertIn(repository,service); self.assertIn(str(self.password),service)
         self.assertNotIn('restic-secret-for-tests',service)
@@ -77,8 +77,11 @@ class SelfHostBackupScheduleTests(unittest.TestCase):
     def test_systemd_argument_escaping_rejects_newlines_and_escapes_specifiers(self):
         self.assertEqual(schedule.systemd_quote('/tmp/a "quoted" %path'),
                          '"/tmp/a \\"quoted\\" %%path"')
+        self.assertEqual(schedule.systemd_path('/tmp/a space %path'),'/tmp/a\\x20space\\x20%%path')
         with self.assertRaisesRegex(ValueError,'control characters'):
             schedule.systemd_quote('/tmp/bad\npath')
+        with self.assertRaisesRegex(ValueError,'control characters'):
+            schedule.systemd_path('/tmp/bad\npath')
 
     def test_systemd_units_pass_native_parser_when_available(self):
         analyzer=schedule.shutil.which('systemd-analyze')
