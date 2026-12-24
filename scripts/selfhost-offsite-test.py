@@ -30,10 +30,16 @@ with tempfile.TemporaryDirectory(prefix='macstate-offsite-test-') as temporary:
     key=ssh_directory/'id_ed25519'
     subprocess.run(['/usr/bin/ssh-keygen','-q','-t','ed25519','-N','','-f',str(key)],check=True)
     public_key=key.with_suffix('.pub').read_text(encoding='utf-8').strip()
-    subprocess.run([docker,'run','-d','--rm','--name',container,'-p','127.0.0.1::2222',
-                    '-e','USER_NAME=macstate','-e','PASSWORD_ACCESS=false','-e','SUDO_ACCESS=false',
-                    '-e','PUBLIC_KEY='+public_key,'lscr.io/linuxserver/openssh-server:latest'],
-                   check=True,capture_output=True,text=True,timeout=120)
+    try:
+        subprocess.run([docker,'run','-d','--rm','--name',container,'-p','127.0.0.1::2222',
+                        '-e','USER_NAME=macstate','-e','PASSWORD_ACCESS=false','-e','SUDO_ACCESS=false',
+                        '-e','PUBLIC_KEY='+public_key,'lscr.io/linuxserver/openssh-server:latest'],
+                       check=True,capture_output=True,text=True,timeout=120)
+    except subprocess.CalledProcessError as error:
+        detail=(error.stderr or error.stdout or '').strip()
+        if detail:
+            print('Disposable SFTP container failed to start: '+detail[-4000:],file=sys.stderr)
+        raise
     try:
         published=subprocess.run([docker,'port',container,'2222/tcp'],check=True,
                                  capture_output=True,text=True,timeout=15).stdout.strip()
