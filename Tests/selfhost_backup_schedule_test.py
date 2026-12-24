@@ -119,6 +119,23 @@ class SelfHostBackupScheduleTests(unittest.TestCase):
                                 ['/usr/bin/systemctl','--user','daemon-reload'],
                                 ['/usr/bin/systemctl','--user','enable','--now',schedule.SYSTEMD_TIMER]])
 
+    def test_systemd_install_refuses_without_lingering_before_writing_units(self):
+        home=self.root/'home'; home.mkdir(mode=0o700)
+        calls=[]
+        def runner(command,**kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command,0,'no\n','')
+        with mock.patch.object(schedule.sys,'platform','linux'), \
+             mock.patch.object(schedule.Path,'home',return_value=home), \
+             mock.patch.object(schedule.shutil,'which',side_effect=lambda name: {
+                 'docker':'/usr/bin/docker','systemctl':'/usr/bin/systemctl','loginctl':'/usr/bin/loginctl'}.get(name)), \
+             mock.patch.object(schedule.init,'require_private'), \
+             mock.patch.object(schedule.compose,'validate_database_secrets'):
+            with self.assertRaisesRegex(ValueError,'enable-linger'):
+                schedule.install(self.config,run=runner)
+        self.assertFalse(schedule.systemd_user_dir(home).exists())
+        self.assertEqual(calls,[['/usr/bin/loginctl','show-user',str(os.getuid()),'-p','Linger','--value']])
+
     def test_systemd_status_requires_enabled_active_timer_and_recent_verified_archive(self):
         home=self.root/'home'; home.mkdir(mode=0o700)
         directory=schedule.systemd_user_dir(home); directory.mkdir(mode=0o700,parents=True)
