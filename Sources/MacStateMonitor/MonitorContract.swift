@@ -64,6 +64,8 @@ struct FileActivity: Identifiable, Codable, Equatable {
     let mode: String?
     let process: String
     let pid: Int32
+    let signingIdentifier: String?
+    let teamIdentifier: String?
 }
 
 enum MonitorState: String, Codable {

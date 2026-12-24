@@ -40,7 +40,7 @@ The app is an unprivileged SwiftUI front end to the signed CLI. It reads its JSO
 
 ## See which process changed the installed file
 
-Use the **MacState Endpoint Security** scheme for the optional signed app. Its **File activity** tab shows the process name, PID, operation and event time for the installed `managed.json`. The **Policy** tab still shows drift, repairs and verification. The monitor keeps up to 100 operations in a root-owned, mode-0700 directory with a mode-0600 file. The app reads them through the authenticated extension XPC service. It leaves the demo file, daemon and fleet reporting alone.
+Use the **MacState Endpoint Security** scheme for the optional signed app. Its **File activity** tab shows the process name, PID, code-signing identifier and team when macOS provides them, operation and event time for the installed `managed.json`. The **Policy** tab still shows drift, repairs and verification. The monitor keeps up to 100 operations in a root-owned, mode-0700 directory with a mode-0600 file. The app reads them through the authenticated extension XPC service. It leaves the demo file, daemon and fleet reporting alone.
 
 See [Endpoint Security setup and live check](docs/ENDPOINT_SECURITY.md) for development provisioning, activation, Full Disk Access, and a permission-change demonstration. The [MDM deployment guide](docs/MDM_DEPLOYMENT.md) contains a constrained system-extension profile template and the separate Full Disk Access requirements; it is not yet validated with a distribution-signed app or a real MDM service. The ordinary **MacState** scheme remains the quickest way to run the local demo.
 

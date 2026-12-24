@@ -33,6 +33,8 @@ private final class Fixture {
         m.pointee.time = timespec(tv_sec: 1_700_000_000, tv_nsec: 250_000_000)
         let process = allocate(es_process_t.self)
         process.pointee.executable = file("/bin/chmod")
+        process.pointee.signing_id = token("com.apple.chmod")
+        process.pointee.team_id = token("A1B2C3D4E5")
         process.pointee.audit_token.val.5 = 4242 // PID in the synthetic Darwin audit token
         m.pointee.process = process
         return m
@@ -54,10 +56,13 @@ final class EndpointEventsTests: XCTestCase {
         XCTAssertEqual(record.mode, "0644")
         XCTAssertEqual(record.process, "chmod")
         XCTAssertEqual(record.pid, 4242)
+        XCTAssertEqual(record.signingIdentifier, "com.apple.chmod")
+        XCTAssertEqual(record.teamIdentifier, "A1B2C3D4E5")
         XCTAssertEqual(record.time.timeIntervalSince1970, 1_700_000_000.25)
         let json = String(decoding: try JSONEncoder().encode(record), as: UTF8.self)
         XCTAssertFalse(json.contains("/bin"))
         XCTAssertFalse(json.contains("managed.json"))
+        XCTAssertTrue(json.contains("com.apple.chmod"))
     }
 
     func testRejectsNonTargetsTruncatedPathsDeniedActionsAndUnsubscribedEvents() throws {
@@ -129,6 +134,8 @@ final class EndpointEventsTests: XCTestCase {
         f.message.pointee.process.pointee.executable = f.file("/bin/unreliable", truncated: true)
         XCTAssertEqual(f.event()?.operation, .removed)
         XCTAssertEqual(f.event()?.process, "Unknown")
+        XCTAssertEqual(f.event()?.signingIdentifier, "com.apple.chmod")
+        XCTAssertEqual(f.event()?.teamIdentifier, "A1B2C3D4E5")
     }
 
     func testSnapshotIsBoundedNewestFirstAndRoundTripsWithoutESStorage() throws {
@@ -147,5 +154,14 @@ final class EndpointEventsTests: XCTestCase {
         XCTAssertEqual(decoded.events.last?.time.timeIntervalSince1970, 4.25)
         XCTAssertEqual(decoded.events.first?.process, "chmod")
         XCTAssertEqual(decoded, snapshot)
+    }
+
+    func testHistoryFromBeforeCodeIdentityFieldsStillDecodes() throws {
+        let data = Data(#"{"id":"00000000-0000-0000-0000-000000000001","time":0,"operation":"write","process":"chmod","pid":4242}"#.utf8)
+        let event = try JSONDecoder().decode(FileActivity.self, from: data)
+        XCTAssertEqual(event.process, "chmod")
+        XCTAssertEqual(event.pid, 4242)
+        XCTAssertNil(event.signingIdentifier)
+        XCTAssertNil(event.teamIdentifier)
     }
 }

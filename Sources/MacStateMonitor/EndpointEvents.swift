@@ -64,11 +64,16 @@ enum EndpointEvents {
         let actor = message.pointee.process
         let executable = path(actor.pointee.executable)
         let name = executable?.split(separator: "/").last.map(String.init)
+        // Preserve the kernel-reported code-signing identity without retaining
+        // the executable path, which can contain usernames or private locations.
+        let signingIdentifier = string(actor.pointee.signing_id)
+        let teamIdentifier = string(actor.pointee.team_id)
         let timestamp = message.pointee.time
         return FileActivity(id: UUID(),
                             time: Date(timeIntervalSince1970: Double(timestamp.tv_sec) + Double(timestamp.tv_nsec) / 1e9),
                             operation: operation, mode: mode, process: name ?? "Unknown",
-                            pid: audit_token_to_pid(actor.pointee.audit_token))
+                            pid: audit_token_to_pid(actor.pointee.audit_token),
+                            signingIdentifier: signingIdentifier, teamIdentifier: teamIdentifier)
     }
 
     private static func matches(_ file: UnsafePointer<es_file_t>) -> Bool {

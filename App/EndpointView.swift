@@ -75,6 +75,16 @@ struct EndpointView: View {
                     TableColumn("PID") { row in
                         Text(String(row.pid)).monospacedDigit()
                     }.width(65)
+                    TableColumn("Code identity") { row in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.signingIdentifier ?? "Unsigned or unavailable")
+                                .fontWeight(.medium).lineLimit(1).textSelection(.enabled)
+                            if let team = row.teamIdentifier {
+                                Text("Team \(team)").font(.caption).foregroundStyle(.secondary)
+                                    .lineLimit(1).textSelection(.enabled)
+                            }
+                        }
+                    }.width(min: 190, ideal: 260)
                     TableColumn("Operation") { row in
                         Text(row.label)
                     }.width(min: 150, ideal: 190)
