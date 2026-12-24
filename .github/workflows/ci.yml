@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS tests and app build
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Test the agent and XPC packages
+        run: swift test
+
+      - name: Test the Vapor server
+        run: swift test --package-path Server
+
+      - name: Run Python installer, deployment, and security tests
+        run: python3 -m unittest discover -s Tests -p '*_test.py'
+
+      - name: Exercise launchd and authenticated XPC integration
+        run: ./scripts/lab-test.sh
+
+      - name: Exercise SwiftUI app helper lifecycle
+        run: ./scripts/app-smoke-test.sh
+
+      - name: Build the standard macOS app without signing credentials
+        run: >-
+          xcodebuild -project MacState.xcodeproj
+          -scheme MacState
+          -configuration Debug
+          -destination 'generic/platform=macOS'
+          -derivedDataPath "$RUNNER_TEMP/MacStateDerivedData"
+          CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
+
+      - name: Build the Endpoint Security app without provisioning credentials
+        run: >-
+          xcodebuild -project MacState.xcodeproj
+          -scheme 'MacState Endpoint Security'
+          -configuration Release
+          -destination 'generic/platform=macOS'
+          -derivedDataPath "$RUNNER_TEMP/MacStateEndpointDerivedData"
+          CODE_SIGNING_ALLOWED=NO build
+
+  linux-server-image:
+    name: Linux self-hosted server image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Build the production server image
+        run: docker build -f Server/Dockerfile -t macstate-server:ci .
+
+      - name: Exercise the disposable HTTPS and PostgreSQL deployment
+        run: python3 scripts/selfhost-test.py --image macstate-server:ci --skip-agent-tls-check
+
+      - name: Exercise encrypted SFTP backup and restore
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes restic
+          python3 scripts/selfhost-offsite-test.py
+
+  publish-server-image:
+    name: Publish versioned server image
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, linux-server-image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Set up QEMU for arm64
+        uses: docker/setup-qemu-action@v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate image tags and labels
+        id: metadata
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ghcr.io/cacaosteve/macstate-server
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+
+      - name: Build and publish Linux server image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: Server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: mode=max
+          sbom: true

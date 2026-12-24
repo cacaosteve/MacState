@@ -3,9 +3,23 @@ import SwiftUI
 @main
 struct MacStateApp: App {
     @StateObject private var model = AgentModel()
+    #if MACSTATE_ENDPOINT
+    @StateObject private var endpoint = EndpointModel()
+    #endif
     var body: some Scene {
         WindowGroup("MacState") {
-            ContentView(model: model)
+            Group {
+                #if MACSTATE_ENDPOINT
+                TabView {
+                    EndpointView(model: endpoint)
+                        .tabItem { Label("File activity", systemImage: "waveform.path.ecg") }
+                    ContentView(model: model)
+                        .tabItem { Label("Policy", systemImage: "checkmark.shield") }
+                }
+                #else
+                ContentView(model: model)
+                #endif
+            }
                 .frame(minWidth: 740, minHeight: 680)
                 .task {
                     await model.request(reconcile: false, automatic: true)
@@ -22,6 +36,7 @@ struct MacStateApp: App {
 
 struct ContentView: View {
     @ObservedObject var model: AgentModel
+    @State private var confirmDisconnect = false
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
@@ -87,20 +102,33 @@ struct ContentView: View {
                     HStack {
                         Text(model.fleetSummary).font(.headline)
                         Spacer()
-                        if let url = URL(string: model.fleetServerURL), ["http", "https"].contains(url.scheme ?? "") {
+                        if !model.fleetEnrollmentPending, let url = URL(string: model.fleetServerURL), ["http", "https"].contains(url.scheme ?? "") {
                             Link("Open dashboard", destination: url)
                         }
-                        if let status = model.fleetStatus {
-                            if let checked = status.lastCheckIn {
-                                Text("Last contact \(checked.formatted(date: .omitted, time: .standard))")
+                        if model.fleetStatus != nil || model.fleetStateUnavailable || model.fleetEnrollmentPending {
+                            if let checked = model.fleetStatus?.lastCheckIn {
+                                Text("Last contact \(checked.formatted(date: .abbreviated, time: .standard))")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
-                            Button("Reconnect") { Task { await model.reconnectFleet() } }
-                                .disabled(!model.fleetCanEnroll)
-                            Button("Disconnect") { Task { await model.disconnectFleet() } }
+                            if !model.fleetEnrollmentPending {
+                                Button("Reconnect") { Task { await model.reconnectFleet() } }
+                                    .disabled(!model.fleetCanEnroll)
+                            }
+                            Button("Disconnect") { confirmDisconnect = true }
                         }
                     }
-                    if model.fleetStatus == nil {
+                    if model.fleetStateUnavailable {
+                        Text("The local enrollment or status is missing, unreadable, or unsafe. Reconnect to retry, or disconnect to remove the local enrollment. Check the sync directory's permissions if the problem persists.")
+                            .font(.caption).foregroundStyle(.red)
+                    } else if model.fleetSystemState == .unavailable {
+                        Text("System reporting configuration is unsafe or belongs to another account. Ask an administrator to check it.")
+                            .font(.caption).foregroundStyle(.red)
+                    } else if model.fleetEnrollmentPending {
+                        Text("Enrollment was interrupted. Resume it using the saved request, or disconnect to discard local state. The server may already have created a device.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button("Resume enrollment") { Task { await model.resumeFleetEnrollment() } }
+                            .disabled(!model.fleetCanEnroll)
+                    } else if model.fleetStatus == nil {
                         HStack {
                             TextField("Server URL", text: $model.fleetServerURL)
                             TextField("Device name", text: $model.fleetDeviceName)
@@ -115,7 +143,25 @@ struct ContentView: View {
                     } else if let status = model.fleetStatus {
                         Text("\(status.serverURL) · Device \(status.deviceID.uuidString)")
                             .font(.caption.monospaced()).textSelection(.enabled)
+                        if let guidance = status.guidance() {
+                            Text(guidance).font(.caption).foregroundStyle(.orange)
+                        }
                         if status.pending { Text("A snapshot is queued for retry. Local enforcement continues offline.").font(.caption) }
+                        if let retry = status.scheduledRetry() {
+                            if let date = retry.notBefore {
+                                Text("\(retry.failures) consecutive reporting \(retry.failures == 1 ? "failure" : "failures"). Retry after \(date.formatted(date: .abbreviated, time: .standard)); launchd may run it later.")
+                                    .font(.caption).foregroundStyle(.orange)
+                            } else {
+                                Text("\(retry.failures) consecutive reporting \(retry.failures == 1 ? "failure" : "failures"). Eligible to retry on the next scheduled run.")
+                                    .font(.caption).foregroundStyle(.orange)
+                            }
+                        }
+                        if model.mode == .installed {
+                            Text(model.fleetSystemState == .configured
+                                 ? "System reporting is configured. Select Reconnect to hand over from any login agent; check-ins can continue after logout."
+                                 : "Fleet reporting runs while this user is logged in. The local policy service continues after logout.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     if let failure = model.fleetError { Text(failure).font(.caption).foregroundStyle(.red) }
                 }.padding(6).disabled(model.busy)
@@ -144,6 +190,12 @@ struct ContentView: View {
             Text("Reconcile restores the approved policy. This app cannot change the policy or choose another target.")
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(22)
+            .confirmationDialog("Disconnect from fleet?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+                Button("Disconnect", role: .destructive) { Task { await model.disconnectFleet() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This removes the local credential, any pending enrollment and queued snapshot. If enrollment may have reached the server, check the dashboard and revoke the device separately. Local policy enforcement continues.")
+            }
     }
     private var statusIcon: String {
         if model.error != nil || model.report?.error != nil { return "exclamationmark.triangle.fill" }

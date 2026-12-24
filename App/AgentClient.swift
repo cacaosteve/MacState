@@ -12,7 +12,7 @@ struct CommandResult {
 // Run helpers off the main thread and drain both pipes concurrently. The UI never
 // gains root privileges or sends arbitrary commands through the daemon's XPC API.
 enum Commands {
-    static func run(_ executable: URL, _ arguments: [String], input: Data? = nil) async throws -> CommandResult {
+    static func run(_ executable: URL, _ arguments: [String], input: Data? = nil, timeout: TimeInterval = 20) async throws -> CommandResult {
         try await Task.detached(priority: .userInitiated) {
             guard (input?.count ?? 0) <= 16_384 else { throw StateError.message("Helper input is too large") }
             let process = Process()
@@ -24,7 +24,7 @@ enum Commands {
             if let incoming { process.standardInput = incoming } else { process.standardInput = FileHandle.nullDevice }
             try process.run()
             let watchdog = DispatchWorkItem { if process.isRunning { process.terminate() } }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: watchdog)
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
             let errorTask = Task.detached { errors.fileHandleForReading.readDataToEndOfFile() }
             if let input, let incoming {
                 try incoming.fileHandleForWriting.write(contentsOf: input)
@@ -53,7 +53,11 @@ enum ConnectionMode: String, CaseIterable, Identifiable {
 
 @MainActor
 final class AgentModel: ObservableObject {
+    #if MACSTATE_ENDPOINT
+    @Published var mode: ConnectionMode = .installed
+    #else
     @Published var mode: ConnectionMode = .demo
+    #endif
     @Published var report: Report?
     @Published var error: String?
     @Published var busy = false
@@ -64,6 +68,9 @@ final class AgentModel: ObservableObject {
     @Published var fleetEnrollmentToken = ""
     @Published var fleetStatus: FleetConnectionStatus?
     @Published var fleetError: String?
+    @Published var fleetStateUnavailable = false
+    @Published var fleetEnrollmentPending = false
+    @Published var fleetSystemState: FleetSystemSync.State = .absent
     private var generation = 0
     private let serviceName: String
     private let directoryOverride: URL?
@@ -95,7 +102,7 @@ final class AgentModel: ObservableObject {
     func switchMode() {
         generation += 1
         report = nil; error = nil; lastUpdated = nil
-        fleetStatus = nil; fleetError = nil
+        fleetStatus = nil; fleetError = nil; fleetStateUnavailable = false; fleetEnrollmentPending = false
         loadFleetStatus()
         Task { await request(reconcile: false) }
     }
@@ -163,11 +170,12 @@ final class AgentModel: ObservableObject {
             try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys]).write(to: configURL, options: .atomic)
             let job: [String: Any] = ["Label": serviceName, "ProgramArguments": [daemon.path, "--config", configURL.path],
                 "MachServices": [serviceName: true], "RunAtLoad": true, "KeepAlive": true,
-                "ThrottleInterval": 10, "ProcessType": "Background"]
+                "ThrottleInterval": 10]
             try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0).write(to: plistURL, options: .atomic)
             try await Commands.checked("/bin/launchctl", ["bootstrap", domain, plistURL.path])
             demoRunning = true
-            if FileManager.default.fileExists(atPath: fleetDirectory.appendingPathComponent("credential.json").path) {
+            if FileManager.default.fileExists(atPath: fleetDirectory.appendingPathComponent("credential.json").path),
+               !FileManager.default.fileExists(atPath: fleetDirectory.appendingPathComponent("enrollment.json").path) {
                 do { try await startFleetSync() }
                 catch { fleetError = String(describing: error) }
             }
@@ -180,20 +188,13 @@ final class AgentModel: ObservableObject {
         busy = true
         defer { busy = false }
         do {
-            await pauseFleetSync()
+            try await pauseFleetSync()
             try await Commands.checked("/bin/launchctl", ["bootout", domain + "/" + serviceName])
+            try await waitUntilUnloaded(serviceName)
             try FileManager.default.removeItem(at: configURL)
             demoRunning = false; report = nil; error = nil; lastUpdated = nil
         } catch { self.error = String(describing: error) }
     }
-}
-
-struct FleetConnectionStatus: Decodable {
-    let serverURL: String
-    let deviceID: UUID
-    let message: String
-    let lastCheckIn: Date?
-    let pending: Bool
 }
 
 extension AgentModel {
@@ -206,19 +207,32 @@ extension AgentModel {
     private var syncName: String {
         mode == .demo ? serviceName + ".sync" : "dev.macstate.installed-sync.\(getuid())"
     }
-    var fleetSummary: String {
-        guard let fleetStatus else { return "Not enrolled" }
-        if fleetStatus.message == "Connected", let last = fleetStatus.lastCheckIn,
-           Date().timeIntervalSince(last) > 90 { return "Waiting to reconnect" }
-        return fleetStatus.message
+    private var loginAgentStore: FleetLaunchAgentStore {
+        FleetLaunchAgentStore(directory: FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents", isDirectory: true))
     }
-    var fleetCanEnroll: Bool { mode == .installed || demoRunning }
+    var fleetSummary: String {
+        if fleetSystemState == .unavailable { return "System reporting needs attention" }
+        if fleetStateUnavailable { return "Fleet state unavailable" }
+        if fleetEnrollmentPending { return "Enrollment needs to be resumed" }
+        guard let fleetStatus else { return "Not enrolled" }
+        return fleetStatus.summary()
+    }
+    var fleetCanEnroll: Bool { mode == .installed ? fleetSystemState != .unavailable : demoRunning }
+    private func systemSyncState() -> FleetSystemSync.State {
+        guard mode == .installed else { return .absent }
+        return FleetSystemSync.read(base: URL(fileURLWithPath: "/Library/Application Support/MacState", isDirectory: true),
+                                    stateDirectory: fleetDirectory, operatorUID: getuid())
+    }
     func loadFleetStatus() {
-        let url = fleetDirectory.appendingPathComponent("status.json")
-        guard let data = try? Data(contentsOf: url) else { fleetStatus = nil; return }
-        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
-        fleetStatus = try? decoder.decode(FleetConnectionStatus.self, from: data)
-        if let fleetStatus { fleetServerURL = fleetStatus.serverURL }
+        fleetSystemState = systemSyncState()
+        switch FleetStatusReader.read(directory: fleetDirectory) {
+        case .notEnrolled: fleetStatus = nil; fleetStateUnavailable = false; fleetEnrollmentPending = false
+        case .enrollmentPending: fleetStatus = nil; fleetStateUnavailable = false; fleetEnrollmentPending = true
+        case .unavailable: fleetStatus = nil; fleetStateUnavailable = true; fleetEnrollmentPending = false
+        case .connected(let status):
+            fleetStatus = status; fleetStateUnavailable = false; fleetEnrollmentPending = false; fleetServerURL = status.serverURL
+        }
     }
     private func transport() -> [String: String] {
         if mode == .demo { return ["cliPath": helperDirectory.appendingPathComponent("macstate").path, "configPath": configURL.path] }
@@ -235,24 +249,60 @@ extension AgentModel {
         }
         throw StateError.message("Service is still stopping. Try again in a moment.")
     }
+    private func syncCommand(_ arguments: [String], input: Data? = nil, timeout: TimeInterval = 20,
+                             waitForSystem: Bool = false) async throws -> CommandResult {
+        for attempt in 0..<60 {
+            let result = try await Commands.run(syncExecutable, arguments, input: input, timeout: timeout)
+            if result.status == 0 || !waitForSystem || !result.error.contains("Sync is busy; try again shortly") {
+                return result
+            }
+            if attempt < 59 { try await Task.sleep(nanoseconds: 1_000_000_000) }
+        }
+        throw StateError.message("System reporting is still busy. Try again in a moment.")
+    }
+    private func verifySystemJob(_ system: FleetSystemSync.State) async throws {
+        if system == .unavailable { throw StateError.message("System reporting configuration is unsafe or belongs to another account.") }
+        if system == .configured {
+            let job = try await Commands.run(URL(fileURLWithPath: "/bin/launchctl"), ["print", "system/" + FleetSystemSync.label])
+            guard job.status == 0 else { throw StateError.message("System reporting is not loaded. Ask an administrator to check its installation.") }
+        }
+    }
     private func startFleetSync() async throws {
+        let system = systemSyncState()
+        try await verifySystemJob(system)
+        if system == .configured && mode == .installed { try loginAgentStore.remove(label: syncName) }
         await stopFleetJob()
         try await waitUntilUnloaded(syncName)
         let binding = try JSONSerialization.data(withJSONObject: transport())
-        let bound = try await Commands.run(syncExecutable, ["rebind", "--directory", fleetDirectory.path], input: binding)
+        let bound = try await syncCommand(["rebind", "--directory", fleetDirectory.path], input: binding,
+                                          waitForSystem: system == .configured)
         guard bound.status == 0 else { throw StateError.message(bound.error) }
+        if system == .configured { return }
         let job: [String: Any] = ["Label": syncName, "ProgramArguments": [syncExecutable.path, "run", "--directory", fleetDirectory.path],
-            "RunAtLoad": true, "KeepAlive": true, "ThrottleInterval": 10, "ProcessType": "Background"]
-        let plist = fleetDirectory.appendingPathComponent(syncName + ".plist")
-        try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0).write(to: plist, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plist.path)
-        try await Commands.checked("/bin/launchctl", ["bootstrap", domain, plist.path])
+            "RunAtLoad": true, "KeepAlive": true, "ThrottleInterval": 10]
+        let data = try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0)
+        let plist: URL
+        if mode == .installed {
+            plist = try loginAgentStore.install(label: syncName, data: data)
+        } else {
+            plist = fleetDirectory.appendingPathComponent(syncName + ".plist")
+            try data.write(to: plist, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plist.path)
+        }
+        do { try await Commands.checked("/bin/launchctl", ["bootstrap", domain, plist.path]) }
+        catch {
+            // Do not leave a failed registration silently starting at a later login.
+            if mode == .installed { try loginAgentStore.remove(label: syncName) }
+            throw error
+        }
     }
-    private func pauseFleetSync() async {
+    private func pauseFleetSync() async throws {
+        if mode == .installed { try loginAgentStore.remove(label: syncName) }
         await stopFleetJob()
-        try? await waitUntilUnloaded(syncName)
+        try await waitUntilUnloaded(syncName)
         if FileManager.default.fileExists(atPath: fleetDirectory.path) {
-            _ = try? await Commands.run(syncExecutable, ["pause", "--directory", fleetDirectory.path])
+            let result = try await Commands.run(syncExecutable, ["pause", "--directory", fleetDirectory.path])
+            guard result.status == 0 else { throw StateError.message(result.error) }
         }
         loadFleetStatus()
     }
@@ -260,27 +310,47 @@ extension AgentModel {
         guard !busy, fleetCanEnroll else { return }
         busy = true; fleetError = nil
         defer { busy = false }
-        await stopFleetJob()
         do {
+            try await verifySystemJob(systemSyncState())
+            if mode == .installed { try loginAgentStore.remove(label: syncName) }
+            await stopFleetJob()
             try await waitUntilUnloaded(syncName)
             var payload = transport()
             payload["serverURL"] = fleetServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
             payload["name"] = fleetDeviceName
             payload["token"] = fleetEnrollmentToken
-            let result = try await Commands.run(syncExecutable, ["enroll", "--directory", fleetDirectory.path],
-                                                input: JSONSerialization.data(withJSONObject: payload))
-            guard result.status == 0 else { throw StateError.message(result.error) }
+            let result = try await syncCommand(["enroll", "--directory", fleetDirectory.path],
+                input: JSONSerialization.data(withJSONObject: payload), timeout: 50,
+                waitForSystem: systemSyncState() == .configured)
+            guard result.status == 0 else { throw StateError.message(result.error.isEmpty ? "Enrollment did not complete; resume it to retry." : result.error) }
             fleetEnrollmentToken = ""
             try await startFleetSync()
             loadFleetStatus()
         } catch {
             fleetError = String(describing: error)
             // An unsuccessful new enrollment must not disable an existing one.
-            if FileManager.default.fileExists(atPath: fleetDirectory.appendingPathComponent("credential.json").path) {
+            if FileManager.default.fileExists(atPath: fleetDirectory.appendingPathComponent("credential.json").path),
+               !FileManager.default.fileExists(atPath: fleetDirectory.appendingPathComponent("enrollment.json").path) {
                 try? await startFleetSync()
             }
             loadFleetStatus()
         }
+    }
+    func resumeFleetEnrollment() async {
+        guard !busy, fleetCanEnroll else { return }
+        busy = true; fleetError = nil
+        defer { busy = false }
+        do {
+            try await verifySystemJob(systemSyncState())
+            await stopFleetJob()
+            try await waitUntilUnloaded(syncName)
+            let result = try await syncCommand(["resume-enrollment", "--directory", fleetDirectory.path], timeout: 50,
+                                               waitForSystem: systemSyncState() == .configured)
+            guard result.status == 0 else { throw StateError.message(result.error.isEmpty ? "Enrollment did not complete; resume it to retry." : result.error) }
+            fleetEnrollmentToken = ""
+            try await startFleetSync()
+            loadFleetStatus()
+        } catch { fleetError = String(describing: error); loadFleetStatus() }
     }
     func reconnectFleet() async {
         guard !busy, fleetCanEnroll else { return }
@@ -293,12 +363,14 @@ extension AgentModel {
         guard !busy else { return }
         busy = true; fleetError = nil
         defer { busy = false }
-        await stopFleetJob()
         do {
+            if mode == .installed { try loginAgentStore.remove(label: syncName) }
+            await stopFleetJob()
             try await waitUntilUnloaded(syncName)
-            let result = try await Commands.run(syncExecutable, ["forget", "--directory", fleetDirectory.path])
+            let result = try await syncCommand(["forget", "--directory", fleetDirectory.path],
+                                               waitForSystem: systemSyncState() == .configured)
             guard result.status == 0 else { throw StateError.message(result.error) }
-            fleetStatus = nil
+            loadFleetStatus()
         } catch { fleetError = String(describing: error) }
     }
 }

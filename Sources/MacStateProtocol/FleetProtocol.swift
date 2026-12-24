@@ -5,9 +5,17 @@ public struct EnrollmentRequest: Codable, Sendable {
     public var token: String
     public var name: String
     public var platformVersion: String
-    public init(token: String, name: String, platformVersion: String) {
+    // Optional for older clients. New clients generate and persist this secret
+    // before making a retryable enrollment request.
+    public var deviceToken: String?
+    public init(token: String, name: String, platformVersion: String, deviceToken: String? = nil) {
         self.token = token; self.name = name; self.platformVersion = platformVersion
+        self.deviceToken = deviceToken
     }
+}
+public struct ServerCapabilities: Codable, Sendable {
+    public var retryableEnrollment: Bool
+    public init(retryableEnrollment: Bool) { self.retryableEnrollment = retryableEnrollment }
 }
 public struct ApprovedPolicy: Codable, Equatable, Sendable {
     public let identifier: String
@@ -45,6 +53,8 @@ public struct FleetFailure: Codable, Sendable {
     public var metadata: FleetMetadata?
 }
 public struct FleetEvent: Codable, Sendable {
+    // Older local services do not supply an identifier.
+    public var id: UUID?
     public var time: Date
     public var trigger: String
     public var outcome: String
@@ -54,14 +64,65 @@ public struct FleetEvent: Codable, Sendable {
     public var failure: FleetFailure?
     public var afterInspectionError: String?
 }
+public enum PostureState: String, Codable, Sendable {
+    case enabled, disabled, inProgress, unknown
+}
+/// Safe outcome labels for fixed local posture probes. Raw command output is
+/// intentionally never included in a fleet report.
+public enum MacPostureProbeStatus: String, Codable, Equatable, Sendable {
+    case reported, commandFailed, timedOut, outputTooLarge, unrecognized
+}
+public struct MacPostureProbeDiagnostics: Codable, Equatable, Sendable {
+    public var hardwareModel: MacPostureProbeStatus
+    public var fileVault: MacPostureProbeStatus
+    public var firewall: MacPostureProbeStatus
+
+    public init(hardwareModel: MacPostureProbeStatus, fileVault: MacPostureProbeStatus,
+                firewall: MacPostureProbeStatus) {
+        self.hardwareModel = hardwareModel
+        self.fileVault = fileVault
+        self.firewall = firewall
+    }
+}
+public struct MacPosture: Codable, Equatable, Sendable {
+    public var macOSVersion: String
+    public var hardwareModel: String
+    public var fileVault: PostureState
+    public var firewall: PostureState
+    // Optional so reports saved by earlier agent versions remain decodable.
+    public var probeDiagnostics: MacPostureProbeDiagnostics?
+    public init(macOSVersion: String, hardwareModel: String, fileVault: PostureState, firewall: PostureState,
+                probeDiagnostics: MacPostureProbeDiagnostics? = nil) {
+        self.macOSVersion = macOSVersion; self.hardwareModel = hardwareModel
+        self.fileVault = fileVault; self.firewall = firewall
+        self.probeDiagnostics = probeDiagnostics
+    }
+}
+public struct PostureChange: Codable, Equatable, Sendable {
+    public var observedAt: Date
+    public var field: String
+    public var previous: String
+    public var current: String
+    public init(observedAt: Date, field: String, previous: String, current: String) {
+        self.observedAt = observedAt; self.field = field; self.previous = previous; self.current = current
+    }
+}
 public struct FleetReport: Codable, Sendable {
     public var protocolVersion: Int
     public var observation: FleetObservation?
     public var repaired: Bool
     public var error: String?
     public var events: [FleetEvent]
+    // Optional to keep older agents and saved reports decodable.
+    public var posture: MacPosture?
+    public var postureChanges: [PostureChange]?
+    // Server-maintained comparison point, never treated as a current observation.
+    public var lastKnownPosture: MacPosture?
+    // Server-derived warning from the accepted observation, not device input.
+    public var clockAheadSeconds: Int?
     public init(error: String) {
-        protocolVersion = 1; observation = nil; repaired = false; self.error = error; events = []
+        protocolVersion = 1; observation = nil; repaired = false; self.error = error
+        events = []; posture = nil; postureChanges = nil; lastKnownPosture = nil; clockAheadSeconds = nil
     }
 }
 public struct DeviceCheckIn: Codable, Sendable {

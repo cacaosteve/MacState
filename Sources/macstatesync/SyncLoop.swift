@@ -19,11 +19,17 @@ struct SyncLoop {
     func run(once: Bool = false) async throws {
         var failures = 0
         while true {
+            try Task.checkCancellation()
             let delay: Int
             do {
-                delay = try await checkIn()
+                let acknowledged = try await checkIn()
+                try Task.checkCancellation()
+                delay = acknowledged
                 failures = 0
             } catch {
+                // URLSession may surface a cancelled task as URLError.cancelled.
+                // A shutdown is not a failed check-in and must not overwrite status.
+                if Task.isCancelled || error is CancellationError { throw CancellationError() }
                 onFailure(error)
                 if once { throw error }
                 failures = min(failures + 1, 8)

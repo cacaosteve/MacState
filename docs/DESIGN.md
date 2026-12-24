@@ -36,7 +36,7 @@ Ad hoc signing with exact cdhash requirements avoids needing an Apple certificat
 
 Replies carry `protocolVersion`, optional `observation`, `repaired`, optional `error`, and bounded `events`. Observation metadata and event diagnostics were added as optional fields without changing the two XPC methods or v1 request semantics; existing decoders may ignore the additions. Codable omits nil optional fields. Foundation handles only integer and Data values across the wire; custom unarchived object graphs are not accepted. API errors are distinct from noncompliance. The CLI prints reports and uses documented exit codes. NSXPC transport errors and signature failures terminate with an error on stderr.
 
-The serialized service avoids shared-state races. There are no long-running commands or unbounded file reads. Rate limiting and connection quotas are not implemented; a hostile local process can still consume transport resources, and an authorized caller can flood the queue. These require attention before production deployment.
+The serialized service avoids shared-state races. There are no long-running commands or unbounded file reads. The listener admits at most 128 authorized-UID XPC connections, and the policy queue admits at most 64 outstanding requests, including work in progress. Additional connections are rejected; excess calls on an accepted connection receive a bounded "service is busy" report and can retry. This bounds retained transports and queued service work, but does not prevent the authorized user from consuming CPU with repeated calls.
 
 ## Filesystem decisions
 
@@ -52,18 +52,18 @@ Because root controls the installed directory, unprivileged callers cannot swap 
 
 - **Polling first:** bounded complexity and a reliable repair path. Filesystem notifications can later trigger this same loop; periodic scans should remain as a fallback.
 - **Fixed policy first:** makes the privileged API reviewable. A generic path-and-bytes writer would expand authority significantly.
-- **LaunchDaemon first:** directly exercises lifetime, root ownership, Mach services, IPC trust, and recovery. SMAppService registration can be added with a containing app afterward.
-- **In-memory history first:** enough to explain the demo. Unified Logging records repairs and failures; durable audit storage needs its own retention, failure, privacy, and tamper model.
+- **LaunchDaemon first:** directly exercises lifetime, root ownership, Mach services, IPC trust, and recovery. A SwiftUI app now provides local status, activity, fleet enrollment and File Activity views; it does not register or manage the root daemon.
+- **Bounded history:** local daemon events remain an in-memory recent window. The Endpoint Security monitor persists its own bounded activity history, and the server retains bounded posture and repair histories. Longer-term audit retention still needs explicit privacy, failure, and tamper decisions.
 - **One language first:** Swift keeps the boundary visible. A small C ABI adapter for a future C++ policy evaluator can be added once the lifecycle is stable.
 
 ## Next increments
 
-1. Test real root installation, ownership repair, uninstall, and upgrades on a disposable macOS VM. Automate these in a dedicated macOS environment.
-2. Add a read-only inventory policy and distinguish unknown/unavailable state from noncompliance.
-3. Package with a containing app and SMAppService, then test administrator approval and service-disabled states.
-4. Introduce explicit Authorization Services rights before adding more powerful manual operations.
-5. Add a permission-dependent capability with documented TCC/PPPC behavior and an MDM test profile.
-6. Add durable policy storage and an update/rollback design, then a versioned C ABI boundary if useful.
+1. Upgrade the installed root policy service through the transactional installer. The source now leaves launchd process type at its default and bounds accepted connections and queued work; the live plist still says `ProcessType=Background` and its installed helper predates these changes. Administrator authorization is needed to replace it. Then verify status at ordinary load and under a sustained CPU workload.
+2. Produce a distributable Endpoint Security release. The current local app and root installers are development flows. A notarized package still needs the correct Developer ID distribution profiles for the app and extension, a Developer ID Installer certificate, working Xcode account credentials for profile refresh, notarization credentials, and a live install/upgrade/rollback check.
+3. Improve self-host production operations: automate certificate renewal, measure fleet-scale query performance, and rehearse full host recovery. Administrator-controlled MFA enforcement, per-account TOTP and recovery codes, shared PostgreSQL rate limits, restore-verified local backups, and encrypted off-host restic snapshots are implemented. MFA remains optional until an administrator enables the policy. Certificate renewal is manual, no production off-host repository has been configured, and no disaster-recovery cutover has been exercised. The restore rehearsal validates an archive in an isolated database; it does not switch a live server or roll back a failed schema migration.
+4. Test MDM deployment and TCC/PPPC configuration for the optional Endpoint Security monitor, including administrator approval, Full Disk Access, service-disabled recovery, and a supported uninstall path.
+5. Evaluate richer read-only inventory and durable local daemon history after defining collection, retention, and access limits for each new data field.
+6. Add policy evaluation for the managed-file repair state to named policy groups only after defining a versioned policy format and a safe offline update path. Current groups govern reported FileVault, firewall, macOS version, and report freshness; they cannot change the root daemon's fixed file policy.
 
 Interview demonstration: explain why an unknown client cannot call the daemon, show a repair and a no-op, show symlink refusal and wrong-signature rejection in the lab reports, then explain restart behavior and the gaps listed above.
 
@@ -83,7 +83,7 @@ The tests use an internal FileStore stage hook to inject failures before individ
 
 ## SwiftUI front end
 
-`MacState.xcodeproj` adds a MacState application target and shared Run scheme. Its build phase compiles the existing helpers into a separate SwiftPM scratch directory, copies them into `Contents/Helpers`, and signs them ad hoc. The daemon's exported XPC protocol is unchanged.
+`MacState.xcodeproj` adds a MacState application target and shared Run scheme. Its build phase compiles the existing helpers into `~/Library/Caches/MacStateXcodeHelpers` by default (overridable with `MACSTATE_XCODE_HELPER_SCRATCH_PATH`), copies them into `Contents/Helpers`, and signs them ad hoc. Keeping SwiftPM and `dsymutil` output outside the source checkout avoids stalls when Xcode builds from a Documents path. The daemon's exported XPC protocol is unchanged.
 
 The app starts an explicit user-session demo job on request and offers stop/restart. It derives the CLI/server cdhash requirements with Security.framework and writes a user-owned configuration for the demo daemon. This configuration is never used by the installed root service. Closing the app leaves the demo agent running. Stop unloads the job and removes its configuration, preventing automatic polling from trying a stopped service.
 

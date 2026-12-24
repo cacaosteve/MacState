@@ -1,0 +1,15 @@
+# The builder receives only Swift source and package lockfiles, never local state.
+**
+!Sources/
+!Sources/MacStateProtocol/
+!Sources/MacStateProtocol/*.swift
+!Server/
+!Server/ContainerPackage.swift
+!Server/Package.swift
+!Server/Package.resolved
+!Server/Sources/
+!Server/Sources/ServerApp/
+!Server/Sources/ServerApp/*.swift
+!Server/Tests/
+!Server/Tests/ServerAppTests/
+!Server/Tests/ServerAppTests/*.swift

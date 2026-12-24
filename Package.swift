@@ -9,9 +9,13 @@ let package = Package(
         .target(name: "MacStateProtocol"),
         .executableTarget(name: "macstatesync", dependencies: ["MacStateProtocol"]),
         .target(name: "MacStateCore"),
+        .target(name: "MacStateMonitor", dependencies: ["MacStateCore"],
+                linkerSettings: [.linkedLibrary("EndpointSecurity"), .linkedLibrary("bsm")]),
         .target(name: "MacStateService", dependencies: ["MacStateCore"]),
         .executableTarget(name: "macstate", dependencies: ["MacStateCore"]),
         .executableTarget(name: "macstated", dependencies: ["MacStateCore", "MacStateService"]),
         .testTarget(name: "MacStateCoreTests", dependencies: ["MacStateCore"]),
+        .testTarget(name: "MacStateServiceTests", dependencies: ["MacStateService"]),
+        .testTarget(name: "MacStateMonitorTests", dependencies: ["MacStateMonitor"]),
         .testTarget(name: "MacStateSyncTests", dependencies: ["macstatesync"])
     ])

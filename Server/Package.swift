@@ -3,7 +3,7 @@ import PackageDescription
 let package = Package(name: "MacStateServer", platforms: [.macOS(.v13)],
     products: [.executable(name: "MacStateServer", targets: ["ServerApp"])],
     dependencies: [
-        .package(path: ".."),
+        .package(name: "MacState", path: ".."),
         .package(url: "https://github.com/vapor/vapor.git", from: "4.110.0"),
         .package(url: "https://github.com/vapor/fluent.git", from: "4.12.0"),
         .package(url: "https://github.com/vapor/fluent-postgres-driver.git", from: "2.9.0"),

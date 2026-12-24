@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Enroll the already running GUI demo using this local server's dev admin account."""
 import argparse, http.cookiejar, json, os, pathlib, plistlib, re, subprocess, time, urllib.error, urllib.parse, urllib.request
+from launchd_jobs import persistent_user_agent
 root=pathlib.Path(__file__).resolve().parent.parent
 p=argparse.ArgumentParser();p.add_argument('--name',default='Development Mac');args=p.parse_args()
 runtime=json.loads((root/'.local/runtime.json').read_text()); base=runtime['PUBLIC_ORIGIN']
@@ -33,8 +34,8 @@ result=subprocess.run([str(sync),'enroll','--directory',str(directory)],input=js
 if result.returncode: raise SystemExit(result.stderr)
 status=json.loads(result.stdout)
 plist=directory/(name+'.plist')
-plist.write_bytes(plistlib.dumps(dict(Label=name,ProgramArguments=[str(sync),'run','--directory',str(directory)],
-                                    RunAtLoad=True,KeepAlive=True,ThrottleInterval=10,ProcessType='Background')))
+plist.write_bytes(plistlib.dumps(persistent_user_agent(
+    name, [str(sync), 'run', '--directory', str(directory)])))
 os.chmod(plist,0o600)
 subprocess.run(['/bin/launchctl','bootstrap',domain,str(plist)],check=True)
 for _ in range(45):

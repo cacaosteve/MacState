@@ -8,7 +8,7 @@ From the MacState project directory:
 ./scripts/lab-test.sh
 ```
 
-This runs as your current non-root account. It does not demonstrate that the account lacks administrator group membership, nor does it install the root service. The same signed CLI and daemon are used throughout. The script unloads both temporary jobs on exit and leaves evidence in `.stage/lab/`.
+This runs as your current non-root account. It does not demonstrate that the account lacks administrator group membership, nor does it install the root service. The same signed CLI and daemon are used throughout. The script creates a fresh launchd service name for each run, unloads its temporary jobs on exit, and leaves evidence in `~/Library/Caches/MacStateLab/run-<uid>/`.
 
 ## Three-minute presentation
 

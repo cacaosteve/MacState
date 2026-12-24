@@ -4,6 +4,74 @@ import XCTest
 final class SyncLoopTests: XCTestCase {
     private enum TestError: Error { case finished, offline, unexpectedCheckIn }
 
+    private actor CheckInGate {
+        let entered: XCTestExpectation
+        private var continuation: CheckedContinuation<Void, Never>?
+        init(entered: XCTestExpectation) { self.entered = entered }
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                self.continuation = continuation
+                entered.fulfill()
+            }
+        }
+        func release() { continuation?.resume(); continuation = nil }
+    }
+
+    func testCancellationDuringCheckInDoesNotReportFailureOrSleep() async {
+        let entered = expectation(description: "Check-in is in flight")
+        let gate = CheckInGate(entered: entered)
+        var checks = 0, failures = 0, sleeps = 0
+        let loop = SyncLoop(checkIn: {
+            checks += 1
+            await gate.wait()
+            // URLSession can report cancellation as URLError rather than CancellationError.
+            throw URLError(.cancelled)
+        }, onFailure: { _ in failures += 1 }, jitter: { 1 }, sleep: { _ in
+            sleeps += 1
+            throw TestError.finished
+        })
+        let task = Task { try await loop.run() }
+        await fulfillment(of: [entered], timeout: 2)
+        task.cancel()
+        await gate.release()
+        do { try await task.value; XCTFail("Cancelled loop should stop") }
+        catch is CancellationError { }
+        catch { XCTFail("Expected cancellation, got \(error)") }
+        XCTAssertEqual(checks, 1)
+        XCTAssertEqual(failures, 0)
+        XCTAssertEqual(sleeps, 0)
+    }
+
+    func testCancellationDuringSuccessfulCheckInDoesNotScheduleAnother() async {
+        let entered = expectation(description: "Check-in is in flight")
+        let gate = CheckInGate(entered: entered)
+        var checks = 0, failures = 0, sleeps = 0
+        let loop = SyncLoop(checkIn: { checks += 1; await gate.wait(); return 30 },
+                            onFailure: { _ in failures += 1 }, jitter: { 1 },
+                            sleep: { _ in sleeps += 1; throw TestError.finished })
+        let task = Task { try await loop.run() }
+        await fulfillment(of: [entered], timeout: 2)
+        task.cancel(); await gate.release()
+        do { try await task.value; XCTFail("Cancelled loop should stop") }
+        catch is CancellationError { }
+        catch { XCTFail("Expected cancellation, got \(error)") }
+        XCTAssertEqual(checks, 1); XCTAssertEqual(failures, 0); XCTAssertEqual(sleeps, 0)
+    }
+
+    func testCancellationBeforeLoopStartsDoesNotCheckIn() async {
+        let entered = expectation(description: "Loop start is gated")
+        let gate = CheckInGate(entered: entered)
+        var checks = 0, failures = 0
+        let loop = SyncLoop(checkIn: { checks += 1; return 30 }, onFailure: { _ in failures += 1 })
+        let task = Task { await gate.wait(); try await loop.run() }
+        await fulfillment(of: [entered], timeout: 2)
+        task.cancel(); await gate.release()
+        do { try await task.value; XCTFail("Cancelled loop should stop") }
+        catch is CancellationError { }
+        catch { XCTFail("Expected cancellation, got \(error)") }
+        XCTAssertEqual(checks, 0); XCTAssertEqual(failures, 0)
+    }
+
     private actor CancellationSleeper {
         struct DeliveryReceipt: Sendable {
             let deliveries: Int

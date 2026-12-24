@@ -80,6 +80,8 @@ public struct OperationFailure: Error, Codable, CustomStringConvertible {
     }
 }
 public struct Event: Codable {
+    // Optional so clients can still read reports from older installed daemons.
+    public let id: UUID?
     public let time: Date
     public let trigger: String
     public let outcome: String
@@ -112,6 +114,40 @@ public struct Report: Codable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         // Every member above has a total JSON representation.
         return try! encoder.encode(self)
+    }
+}
+
+/// Human-readable alternative to the complete JSON report for terminal checks.
+/// The JSON shape remains the default so existing scripts and the GUI keep the
+/// full event history.
+public enum StatusSummary {
+    public static func render(_ report: Report) -> String {
+        var lines: [String] = []
+        if let error = report.error {
+            lines.append("Service error: \(error)")
+        }
+        if let observation = report.observation {
+            lines.append("Policy: \(observation.compliant ? "compliant" : "needs attention")")
+            if !observation.reasons.isEmpty {
+                lines.append("Reasons: \(observation.reasons.joined(separator: ", "))")
+            }
+            if let metadata = observation.metadata {
+                lines.append("Managed file: mode \(metadata.mode), owner \(metadata.uid):\(metadata.gid), \(metadata.size) bytes, inode \(metadata.inode)")
+            }
+        } else {
+            lines.append("Policy: unavailable")
+        }
+        let repairs = report.events.filter { $0.outcome == "repaired" }.count
+        let failures = report.events.filter { $0.failure != nil || $0.outcome == "error" }.count
+        lines.append("Recent activity: \(report.events.count) retained, \(repairs) repairs, \(failures) failures")
+        if let latest = report.events.last {
+            let formatter = ISO8601DateFormatter()
+            lines.append("Latest event: \(latest.outcome) (\(latest.trigger)) at \(formatter.string(from: latest.time))")
+            if let failure = latest.failure {
+                lines.append("Failure stage: \(failure.stage.rawValue); replacement committed: \(failure.replacementCommitted)")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 }
 

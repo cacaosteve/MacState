@@ -1,0 +1,61 @@
+# A single-server deployment. Use the generated private config.env with --env-file.
+name: ${MACSTATE_PROJECT_NAME:?Initialize a self-host configuration first}
+services:
+  database:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_USER: macstate
+      POSTGRES_DB: macstate
+      POSTGRES_PASSWORD_FILE: /run/secrets/database_password
+    secrets: [database_password]
+    volumes: [database_data:/var/lib/postgresql]
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U macstate -d macstate"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+  control:
+    image: ${MACSTATE_SERVER_IMAGE:?Set MACSTATE_SERVER_IMAGE}
+    user: "${MACSTATE_UID:?Set MACSTATE_UID}:${MACSTATE_GID:?Set MACSTATE_GID}"
+    environment:
+      DATABASE_URL_FILE: /run/secrets/database_url
+      ADMIN_EMAIL: ${MACSTATE_ADMIN_EMAIL:?Set MACSTATE_ADMIN_EMAIL}
+      ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      ADMIN_MFA_ENCRYPTION_KEY_FILE: /run/secrets/mfa_encryption_key
+      PUBLIC_ORIGIN: ${MACSTATE_PUBLIC_ORIGIN:?Set MACSTATE_PUBLIC_ORIGIN}
+      ALERT_WEBHOOK_URL: ${MACSTATE_ALERT_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_SECRET_FILE: /run/secrets/alert_webhook_secret
+      BIND_HOST: 0.0.0.0
+      PORT: 8080
+      VAPOR_ENV: production
+    secrets: [database_url, admin_password, alert_webhook_secret, mfa_encryption_key]
+    depends_on:
+      database:
+        condition: service_healthy
+    networks: [private, outbound]
+    read_only: true
+    tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 256
+    restart: unless-stopped
+networks:
+  public: {}
+  private:
+    internal: true
+  outbound: {}
+volumes:
+  database_data: {}
+secrets:
+  database_password:
+    file: ${MACSTATE_DEPLOY_DIR:?Set MACSTATE_DEPLOY_DIR}/database-password
+  database_url:
+    file: ${MACSTATE_DEPLOY_DIR:?Set MACSTATE_DEPLOY_DIR}/database-url
+  admin_password:
+    file: ${MACSTATE_DEPLOY_DIR:?Set MACSTATE_DEPLOY_DIR}/admin-password
+  alert_webhook_secret:
+    file: ${MACSTATE_DEPLOY_DIR:?Set MACSTATE_DEPLOY_DIR}/alert-webhook-secret
+  mfa_encryption_key:
+    file: ${MACSTATE_DEPLOY_DIR:?Set MACSTATE_DEPLOY_DIR}/mfa-encryption-key

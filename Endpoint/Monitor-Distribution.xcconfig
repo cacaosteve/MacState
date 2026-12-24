@@ -1,0 +1,6 @@
+#include "Signing.xcconfig"
+
+// The extension has a different App ID and entitlement profile from its host.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = Developer ID Application
+PROVISIONING_PROFILE_SPECIFIER = $(MACSTATE_EXTENSION_PROFILE_UUID)

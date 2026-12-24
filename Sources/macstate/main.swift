@@ -8,12 +8,17 @@ func fail(_ message: String) -> Never {
 var args = Array(CommandLine.arguments.dropFirst())
 var configPath = Contract.configPath
 var lab = false
+var summary = false
 if args.first == "--lab-config" {
-    guard args.count == 3 else { fail("usage: macstate [--lab-config PATH] status|reconcile") }
+    guard args.count >= 3 else { fail("usage: macstate [--lab-config PATH] [--summary] status|reconcile") }
     lab = true; configPath = args[1]; args.removeFirst(2)
 }
-guard args.count == 1, ["status", "reconcile"].contains(args[0]) else {
-    fail("usage: macstate [--lab-config PATH] status|reconcile")
+if args.contains("--summary") {
+    summary = true
+    args.removeAll { $0 == "--summary" }
+}
+guard args.count == 1, ["status", "reconcile"].contains(args[0]), !summary || args[0] == "status" else {
+    fail("usage: macstate [--lab-config PATH] [--summary] status|reconcile (summary is for status)")
 }
 do {
     let config = try JSONDecoder().decode(Configuration.self,
@@ -44,7 +49,11 @@ do {
     let data = try completed.get()
     let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
     let report = try decoder.decode(Report.self, from: data)
-    FileHandle.standardOutput.write(data + Data([10]))
+    if summary {
+        FileHandle.standardOutput.write(Data((StatusSummary.render(report) + "\n").utf8))
+    } else {
+        FileHandle.standardOutput.write(data + Data([10]))
+    }
     if report.error != nil { exit(1) }
     if report.observation?.compliant != true { exit(2) }
 } catch { fail(String(describing: error)) }

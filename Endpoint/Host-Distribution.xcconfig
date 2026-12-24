@@ -1,0 +1,7 @@
+#include "Signing.xcconfig"
+
+// Used only by the Endpoint Security Release configuration. The UUID is
+// supplied by the release command after its preflight checks the profile.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = Developer ID Application
+PROVISIONING_PROFILE_SPECIFIER = $(MACSTATE_HOST_PROFILE_UUID)

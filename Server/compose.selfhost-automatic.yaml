@@ -1,0 +1,25 @@
+services:
+  proxy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    user: "${MACSTATE_UID:?Set MACSTATE_UID}:${MACSTATE_GID:?Set MACSTATE_GID}"
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    ports:
+      - "${MACSTATE_BIND_ADDRESS:-0.0.0.0}:80:80/tcp"
+      - "${MACSTATE_BIND_ADDRESS:-0.0.0.0}:443:443/tcp"
+    volumes:
+      - "${MACSTATE_DEPLOY_DIR:?Set MACSTATE_DEPLOY_DIR}/Caddyfile:/etc/caddy/Caddyfile:ro"
+      - "${MACSTATE_DEPLOY_DIR:?Set MACSTATE_DEPLOY_DIR}/caddy-data:/data"
+    depends_on:
+      control:
+        condition: service_started
+        restart: true
+    networks: [public, private]
+    read_only: true
+    tmpfs:
+      - "/tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777"
+      - "/config:rw,nosuid,nodev,noexec,size=16m,mode=0700"
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    restart: unless-stopped

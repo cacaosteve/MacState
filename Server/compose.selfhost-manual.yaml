@@ -1,0 +1,21 @@
+services:
+  proxy:
+    image: nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
+    user: "${MACSTATE_UID:?Set MACSTATE_UID}:${MACSTATE_GID:?Set MACSTATE_GID}"
+    entrypoint: ["nginx", "-c", "/etc/macstate/nginx.conf", "-g", "daemon off;"]
+    ports: ["${MACSTATE_BIND_ADDRESS:-127.0.0.1}:${MACSTATE_PORT:?Set MACSTATE_PORT}:8443"]
+    volumes:
+      - "./nginx-selfhost.conf:/etc/macstate/nginx.conf:ro"
+      - "${MACSTATE_DEPLOY_DIR:?Set MACSTATE_DEPLOY_DIR}/tls.crt:/run/secrets/tls_certificate:ro"
+      - "${MACSTATE_DEPLOY_DIR:?Set MACSTATE_DEPLOY_DIR}/tls.key:/run/secrets/tls_key:ro"
+    depends_on:
+      control:
+        condition: service_started
+        restart: true
+    networks: [public, private]
+    read_only: true
+    tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    restart: unless-stopped

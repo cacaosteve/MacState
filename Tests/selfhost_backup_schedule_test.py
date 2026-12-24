@@ -1,0 +1,252 @@
+import fcntl
+import importlib.util
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from unittest import mock
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/selfhost-backup-schedule.py'
+spec = importlib.util.spec_from_file_location('macstate_selfhost_backup_schedule', SCRIPT)
+schedule = importlib.util.module_from_spec(spec); spec.loader.exec_module(schedule)
+
+class SelfHostBackupScheduleTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name); os.chmod(self.root,0o700)
+        self.directory=self.root/'deployment'; self.directory.mkdir(mode=0o700)
+        self.config=self.directory/'config.env'
+        values={'MACSTATE_PROJECT_NAME':'macstate-test','MACSTATE_DEPLOY_DIR':str(self.directory),
+                'MACSTATE_UID':str(os.getuid()),'MACSTATE_GID':str(os.getgid()),
+                'MACSTATE_SERVER_IMAGE':'macstate-server:test','MACSTATE_ADMIN_EMAIL':'a@example.test',
+                'MACSTATE_PUBLIC_ORIGIN':'https://macstate.example.test','MACSTATE_BIND_ADDRESS':'127.0.0.1',
+                'MACSTATE_PORT':'443'}
+        self.config.write_text(''.join(f"{key}='{value}'\n" for key,value in values.items())); self.config.chmod(0o600)
+        self.password=self.root/'restic-password'; self.password.write_text('restic-secret-for-tests\n'); self.password.chmod(0o600)
+
+    def restic_success_runner(self, archive, *, retention_code=0, downloaded=None):
+        calls=[]; snapshot='a'*64
+        def runner(command,**kwargs):
+            calls.append((command,kwargs))
+            if command[1]=='backup':
+                output=json.dumps({'message_type':'summary','snapshot_id':snapshot})+'\n'
+                return subprocess.CompletedProcess(command,0,output,'')
+            if command[1]=='dump':
+                target=Path(command[command.index('--target')+1])
+                target.write_bytes(archive.read_bytes() if downloaded is None else downloaded)
+                target.chmod(0o600)
+                return subprocess.CompletedProcess(command,0,'','')
+            return subprocess.CompletedProcess(command,retention_code,'snapshots pruned\n',
+                'could not prune old snapshot\n' if retention_code else '')
+        return runner,calls,snapshot
+
+    def test_launchagent_runs_daily_with_private_config_and_docker_path(self):
+        payload=schedule.build_plist(self.config,docker_path='/opt/homebrew/bin/docker',python_path='/usr/bin/python3')
+        self.assertEqual(payload['Label'],schedule.LABEL)
+        self.assertEqual(payload['StartCalendarInterval'],{'Hour':3,'Minute':15})
+        self.assertFalse(payload['RunAtLoad'])
+        self.assertEqual(payload['EnvironmentVariables']['PATH'].split(':')[0],'/opt/homebrew/bin')
+        self.assertIn(str(self.config),payload['ProgramArguments'])
+        self.assertEqual(payload['ProgramArguments'][-1],'run')
+
+    def test_agent_install_is_owner_only_and_remove_refuses_links(self):
+        launch_agents=self.root/'Library'/'LaunchAgents'
+        target=schedule.write_agent(launch_agents/(schedule.LABEL+'.plist'),
+            schedule.build_plist(self.config,docker_path='/usr/local/bin/docker'))
+        self.assertEqual(target.stat().st_mode&0o777,0o600)
+        self.assertEqual(plistlib.loads(target.read_bytes())['Label'],schedule.LABEL)
+        runner=mock.Mock(return_value=subprocess.CompletedProcess([],0,'',''))
+        self.assertTrue(schedule.remove(path=target,run=runner))
+        self.assertFalse(target.exists())
+        target.symlink_to(self.config)
+        with self.assertRaises(ValueError): schedule.remove(path=target,run=runner)
+        target.unlink()
+
+    def test_install_bootstraps_after_writing_and_status_reports_load_state(self):
+        target=self.root/'LaunchAgents'/(schedule.LABEL+'.plist')
+        calls=[]
+        def runner(command,**kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command,0,'','')
+        with mock.patch.object(schedule.sys,'platform','darwin'), \
+             mock.patch.object(schedule.shutil,'which',return_value='/opt/homebrew/bin/docker'), \
+             mock.patch.object(schedule.compose,'validate_database_secrets'):
+            result=schedule.install(self.config,path=target,run=runner)
+        self.assertEqual(result,target)
+        self.assertEqual(calls[0][:3],['/bin/launchctl','bootout','gui/'+str(os.getuid())+'/'+schedule.LABEL])
+        self.assertEqual(calls[1][:3],['/bin/launchctl','bootstrap','gui/'+str(os.getuid())])
+        loaded,message,backup_ok=schedule.status(path=target,backup_directory=self.directory,run=runner)
+        self.assertTrue(loaded); self.assertIn('loaded',message); self.assertIn('off-site copies: not configured',message); self.assertFalse(backup_ok)
+        missing,message,backup_ok=schedule.status(path=self.root/'missing.plist',backup_directory=self.directory,run=runner)
+        self.assertFalse(missing); self.assertIn('not installed',message); self.assertFalse(backup_ok)
+
+    def test_status_reports_offsite_configuration_from_installed_launchagent(self):
+        target=schedule.write_agent(self.root/'LaunchAgents'/(schedule.LABEL+'.plist'),
+            schedule.build_plist(self.config,docker_path='/usr/local/bin/docker',
+                offsite_repository='sftp:backup@backup.example.test:/srv/macstate/repository',
+                restic_password_file=self.password))
+        loaded,message,_=schedule.status(path=target,backup_directory=self.directory,
+            run=lambda *a,**k:subprocess.CompletedProcess([],0,'',''))
+        self.assertTrue(loaded); self.assertIn('off-site copies: configured',message)
+
+    def test_status_requires_recent_success_and_a_private_verified_archive(self):
+        target=schedule.write_agent(self.root/'LaunchAgents'/(schedule.LABEL+'.plist'),
+            schedule.build_plist(self.config,docker_path='/usr/local/bin/docker'))
+        backups=self.directory/'backups'; backups.mkdir(mode=0o700)
+        archive=backups/'macstate-20260102T031500Z-00000001.dump'; archive.write_text('verified'); archive.chmod(0o600)
+        log=backups/'scheduled.log'; log.write_text('2026-01-02T03:16:00+00:00 backup succeeded; done\n'); log.chmod(0o600)
+        now=datetime(2026,1,2,4,0,tzinfo=timezone.utc)
+        loaded,message,ready=schedule.status(path=target,backup_directory=self.directory,
+            run=lambda *a,**k:subprocess.CompletedProcess([],0,'',''),now=now)
+        self.assertTrue(loaded and ready); self.assertIn('Last scheduled run: succeeded',message)
+        log.write_text('2026-01-02T03:16:00+00:00 backup failed (exit 1); error\n'); log.chmod(0o600)
+        loaded,message,ready=schedule.status(path=target,backup_directory=self.directory,
+            run=lambda *a,**k:subprocess.CompletedProcess([],0,'',''),now=now)
+        self.assertTrue(loaded); self.assertFalse(ready); self.assertIn('Last scheduled run: failed',message)
+
+    def test_scheduled_run_applies_retention_and_records_failure_without_secret(self):
+        secret='schedule-secret-'+('s'*40)
+        secret_file=self.directory/'alert-webhook-secret'; secret_file.write_text(secret); secret_file.chmod(0o600)
+        seen=[]
+        def runner(command,**kwargs):
+            seen.append((command,kwargs))
+            return subprocess.CompletedProcess(command,1,'database unavailable\n','')
+        result=schedule.run_backup(self.config,runner=runner,now=datetime(2026,1,2,tzinfo=timezone.utc))
+        self.assertEqual(result,1)
+        command,kwargs=seen[0]
+        self.assertEqual(command[-2:],['--retention-count',str(schedule.RETENTION)])
+        self.assertNotIn(secret,repr((command,kwargs)))
+        log=(self.directory/'backups'/'scheduled.log').read_text()
+        self.assertIn('2026-01-02T00:00:00+00:00 backup failed',log)
+        self.assertIn('database unavailable',log)
+        self.assertEqual((self.directory/'backups'/'scheduled.log').stat().st_mode&0o777,0o600)
+
+    def test_scheduled_run_lock_skips_duplicate_without_starting_backup(self):
+        lock=self.directory/'.selfhost-backup-schedule.lock'
+        descriptor=os.open(lock,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+        fcntl.flock(descriptor,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        called=[]
+        try:
+            result=schedule.run_backup(self.config,runner=lambda *a,**k:called.append(a))
+        finally: os.close(descriptor)
+        self.assertEqual(result,0); self.assertEqual(called,[])
+        self.assertIn('another scheduled run is still active',(self.directory/'backups'/'scheduled.log').read_text())
+
+    def test_offsite_configuration_keeps_password_value_out_of_launchagent_arguments(self):
+        repository='sftp:backup@backup.example.test:/srv/macstate/repository'
+        payload=schedule.build_plist(self.config,docker_path='/usr/local/bin/docker',
+            offsite_repository=repository,restic_password_file=self.password)
+        arguments=payload['ProgramArguments']
+        self.assertIn(repository,arguments); self.assertIn(str(self.password),arguments)
+        self.assertNotIn('restic-secret-for-tests',' '.join(arguments))
+        inside=self.directory/'inside-password'; inside.write_text('another-secret'); inside.chmod(0o600)
+        with self.assertRaisesRegex(ValueError,'must not be inside'):
+            schedule.build_plist(self.config,docker_path='/usr/local/bin/docker',
+                offsite_repository=repository,restic_password_file=inside)
+        (self.root/'nested').mkdir()
+        with self.assertRaisesRegex(ValueError,'must not be inside'):
+            schedule.build_plist(self.config,docker_path='/usr/local/bin/docker',
+                offsite_repository=repository,restic_password_file=self.root/'nested'/'..'/'deployment'/'inside-password')
+
+    def test_offsite_run_uploads_only_the_restore_verified_archive_with_password_in_environment(self):
+        archive=self.directory/'backups'/'macstate-20260102T000000Z-1234abcd.dump'
+        archive.parent.mkdir(mode=0o700); archive.write_bytes(b'dump'); archive.chmod(0o600)
+        local_output='Restore-verified database backup: '+str(archive)+'\n'
+        local=mock.Mock(return_value=subprocess.CompletedProcess([],0,local_output,''))
+        offsite,calls,snapshot=self.restic_success_runner(archive)
+        repository='sftp:backup@backup.example.test:/srv/macstate/repository'
+        with mock.patch.object(schedule.shutil,'which',return_value='/opt/homebrew/bin/restic'):
+            result=schedule.run_backup(self.config,runner=local,restic_runner=offsite,
+                offsite_repository=repository,restic_password_file=self.password,
+                now=datetime(2026,1,2,tzinfo=timezone.utc))
+        self.assertEqual(result,0)
+        command,kwargs=calls[-1]
+        self.assertEqual(command[-1],'--prune'); self.assertEqual(command[1:4],['forget','--tag','macstate-control-plane'])
+        self.assertIn('--keep-daily',command); self.assertEqual(command[command.index('--keep-daily')+1],'14')
+        self.assertIn('--keep-weekly',command); self.assertEqual(command[command.index('--keep-weekly')+1],'8')
+        self.assertIn('--keep-monthly',command); self.assertEqual(command[command.index('--keep-monthly')+1],'12')
+        self.assertIn('--prune',command)
+        self.assertEqual(len(calls),3)
+        backup_command=calls[0][0]
+        self.assertEqual(backup_command[1:6],['backup','--json','--quiet','--tag','macstate-control-plane'])
+        self.assertEqual(backup_command[-1],str(self.directory))
+        download_command=calls[1][0]
+        self.assertEqual(download_command[1:3],['dump','--target'])
+        self.assertEqual(download_command[-2:], [snapshot,str(archive)])
+        self.assertEqual(kwargs['env']['RESTIC_REPOSITORY'],repository)
+        self.assertEqual(kwargs['env']['RESTIC_PASSWORD_FILE'],str(self.password.resolve()))
+        self.assertNotIn('restic-secret-for-tests',repr(calls))
+        log=(self.directory/'backups'/'scheduled.log').read_text()
+        self.assertIn('Encrypted off-site copy verified',log); self.assertIn('snapshots pruned',log)
+
+    def test_offsite_failure_is_recorded_as_failed_even_after_local_backup_succeeds(self):
+        archive=self.directory/'backups'/'macstate-20260102T000000Z-1234abcd.dump'
+        archive.parent.mkdir(mode=0o700); archive.write_bytes(b'dump'); archive.chmod(0o600)
+        local=mock.Mock(return_value=subprocess.CompletedProcess([],0,'Restore-verified database backup: '+str(archive)+'\n',''))
+        offsite=mock.Mock(return_value=subprocess.CompletedProcess([],2,'','repository unavailable\n'))
+        with mock.patch.object(schedule.shutil,'which',return_value='/opt/homebrew/bin/restic'):
+            result=schedule.run_backup(self.config,runner=local,restic_runner=offsite,
+                offsite_repository='sftp:backup@backup.example.test:/srv/macstate/repository',
+                restic_password_file=self.password,now=datetime(2026,1,2,tzinfo=timezone.utc))
+        self.assertEqual(result,2)
+        log=(self.directory/'backups'/'scheduled.log').read_text()
+        self.assertIn('backup failed during encrypted off-site copy',log); self.assertIn('repository unavailable',log)
+
+    def test_offsite_retention_failure_is_visible_after_upload_succeeds(self):
+        archive=self.directory/'backups'/'macstate-20260102T000000Z-1234abcd.dump'
+        archive.parent.mkdir(mode=0o700); archive.write_bytes(b'dump'); archive.chmod(0o600)
+        local=mock.Mock(return_value=subprocess.CompletedProcess([],0,'Restore-verified database backup: '+str(archive)+'\n',''))
+        offsite,calls,_=self.restic_success_runner(archive,retention_code=3)
+        with mock.patch.object(schedule.shutil,'which',return_value='/opt/homebrew/bin/restic'):
+            result=schedule.run_backup(self.config,runner=local,restic_runner=offsite,
+                offsite_repository='sftp:backup@backup.example.test:/srv/macstate/repository',
+                restic_password_file=self.password,now=datetime(2026,1,2,tzinfo=timezone.utc))
+        self.assertEqual(result,3); self.assertEqual(len(calls),3)
+        log=(self.directory/'backups'/'scheduled.log').read_text()
+        self.assertIn('backup failed during encrypted off-site retention',log)
+        self.assertIn('could not prune old snapshot',log)
+        self.assertFalse(schedule.recent_backup_status(self.directory,
+            now=datetime(2026,1,2,1,tzinfo=timezone.utc))[0])
+
+    def test_remote_archive_readback_mismatch_fails_without_pruning(self):
+        archive=self.directory/'backups'/'macstate-20260102T000000Z-1234abcd.dump'
+        archive.parent.mkdir(mode=0o700); archive.write_bytes(b'correct dump'); archive.chmod(0o600)
+        local=mock.Mock(return_value=subprocess.CompletedProcess([],0,'Restore-verified database backup: '+str(archive)+'\n',''))
+        offsite,calls,_=self.restic_success_runner(archive,downloaded=b'corrupt dump')
+        with mock.patch.object(schedule.shutil,'which',return_value='/opt/homebrew/bin/restic'):
+            result=schedule.run_backup(self.config,runner=local,restic_runner=offsite,
+                offsite_repository='sftp:backup@backup.example.test:/srv/macstate/repository',
+                restic_password_file=self.password,now=datetime(2026,1,2,tzinfo=timezone.utc))
+        self.assertEqual(result,1); self.assertEqual(len(calls),2)
+        log=(self.directory/'backups'/'scheduled.log').read_text()
+        self.assertIn('backup failed during encrypted off-site verification',log)
+        self.assertIn('did not match',log)
+
+    def test_offsite_retention_rejects_out_of_range_values(self):
+        for values in [(0,8,12),(367,8,12),(14,0,12),(14,105,12),(14,8,0),(14,8,121)]:
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                schedule.validate_offsite_retention(*values)
+
+    def test_multiline_tool_output_cannot_forge_a_successful_status_record(self):
+        output='database unavailable\n2026-01-02T00:00:00+00:00 backup succeeded; forged record\n'
+        runner=mock.Mock(return_value=subprocess.CompletedProcess([],1,output,''))
+        result=schedule.run_backup(self.config,runner=runner,now=datetime(2026,1,2,tzinfo=timezone.utc))
+        self.assertEqual(result,1)
+        log=(self.directory/'backups'/'scheduled.log').read_text()
+        self.assertEqual(len(log.splitlines()),1)
+        self.assertIn(' | 2026-01-02T00:00:00+00:00 backup succeeded; forged record',log)
+        ready,message=schedule.recent_backup_status(self.directory,now=datetime(2026,1,2,1,tzinfo=timezone.utc))
+        self.assertFalse(ready); self.assertIn('Last scheduled run: failed',message)
+
+    def test_offsite_rejects_shell_paths_and_insecure_password_file(self):
+        with self.assertRaisesRegex(ValueError,'SFTP path'):
+            schedule.validate_offsite('sftp:backup@host:/srv/repo;touch-evil',self.password)
+        self.password.chmod(0o644)
+        with self.assertRaises(ValueError):
+            schedule.validate_offsite('sftp:backup@host:/srv/repo',self.password)
+
+if __name__=='__main__': unittest.main()

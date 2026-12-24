@@ -54,7 +54,7 @@ public final class Reconciler {
     private func record(_ trigger: String, _ outcome: String, _ details: [String],
                         before: Observation?, after: Observation?,
                         failure: OperationFailure? = nil, afterInspectionError: String? = nil) {
-        events.append(Event(time: Date(), trigger: trigger, outcome: outcome, details: details,
+        events.append(Event(id: UUID(), time: Date(), trigger: trigger, outcome: outcome, details: details,
                             before: before, after: after, failure: failure,
                             afterInspectionError: afterInspectionError))
         if events.count > 100 { events.removeFirst(events.count - 100) }

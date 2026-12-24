@@ -7,10 +7,10 @@ final class ReconcilerTests: XCTestCase {
     var directory: URL!
     var target: URL { directory.appendingPathComponent(Contract.fileName) }
     override func setUpWithError() throws {
-        // /tmp and /var are symlinks on macOS. Resolve the test base, and create
-        // a private directory under the package (whose ancestors are trusted).
-        directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-            .resolvingSymlinksInPath().appendingPathComponent(".test-\(UUID().uuidString)")
+        // FileStore requires trusted ancestors. Use the user's cache directory,
+        // so tests do not depend on launch services opening the project in Documents.
+        let caches = try XCTUnwrap(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first)
+        directory = caches.resolvingSymlinksInPath().appendingPathComponent("MacStateTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                attributes: [.posixPermissions: 0o700])
     }
@@ -82,6 +82,11 @@ final class ReconcilerTests: XCTestCase {
         let report = try decoder.decode(Report.self, from: engine.status().encoded())
         XCTAssertEqual(report.events.count, 100)
         XCTAssertEqual(report.protocolVersion, 1)
+        let ids = try report.events.map { try XCTUnwrap($0.id) }
+        XCTAssertEqual(Set(ids).count, 100)
+        XCTAssertEqual(engine.status().events.map(\.id), report.events.map(\.id))
+        let legacy = #"{"protocolVersion":1,"repaired":false,"events":[{"time":"2020-01-01T00:00:00Z","trigger":"timer","outcome":"repaired","details":[]}]}"#
+        XCTAssertNil(try decoder.decode(Report.self, from: Data(legacy.utf8)).events.first?.id)
     }
     func testOnlyConfiguredOperatorAllowed() {
         XCTAssertTrue(Access.allows(uid: 501, configuredUID: 501))
