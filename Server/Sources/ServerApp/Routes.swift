@@ -1120,6 +1120,7 @@ func registerRoutes(_ app: Application, web: WebConfiguration, alertWebhookEnabl
             // Offline retries must not overwrite a newer observation with an older one.
             if ObservationTime.shouldReplace(previous: device.observedAt, candidate: observedAt, received: receivedAt) {
                 var acceptedReport = input.report
+                acceptedReport.agentVersion = AgentVersion.validated(input.report.agentVersion)
                 let previous = device.latestReport?.data(using: .utf8).flatMap { data -> FleetReport? in
                     let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
                     return try? decoder.decode(FleetReport.self, from: data)

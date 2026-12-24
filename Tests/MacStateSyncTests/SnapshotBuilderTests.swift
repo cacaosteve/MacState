@@ -17,6 +17,7 @@ final class SnapshotBuilderTests: XCTestCase {
         XCTAssertEqual(steps, ["clock", "file", "posture"])
         XCTAssertEqual(batch.observedAt, start)
         XCTAssertEqual(clock, start.addingTimeInterval(35))
+        XCTAssertEqual(batch.report.agentVersion, AgentVersion.current)
         XCTAssertEqual(batch.report.observation?.compliant, true)
         XCTAssertEqual(batch.report.posture?.fileVault, .enabled)
     }
@@ -34,7 +35,17 @@ final class SnapshotBuilderTests: XCTestCase {
         XCTAssertEqual(steps, ["clock", "file", "posture"])
         XCTAssertEqual(batch.observedAt, start)
         XCTAssertEqual(batch.report.error, "Local policy service is unavailable")
+        XCTAssertEqual(batch.report.agentVersion, AgentVersion.current)
         XCTAssertEqual(batch.report.posture?.firewall, .enabled)
+    }
+
+    func testAgentVersionValidationIsBoundedAndRejectsUntrustedText() {
+        XCTAssertEqual(AgentVersion.validated(AgentVersion.current), AgentVersion.current)
+        XCTAssertEqual(AgentVersion.validated("1.2.3-rc.1+build.4"), "1.2.3-rc.1+build.4")
+        XCTAssertNil(AgentVersion.validated(nil))
+        XCTAssertNil(AgentVersion.validated("1.2"))
+        XCTAssertNil(AgentVersion.validated("1.2.3<script>"))
+        XCTAssertNil(AgentVersion.validated(String(repeating: "1", count: 49)))
     }
 
     func testNewEventIDSurvivesAgentBatchEncoding() async throws {

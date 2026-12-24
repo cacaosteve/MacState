@@ -1,5 +1,19 @@
 import Foundation
 
+public enum AgentVersion {
+    /// Version reported by new MacState fleet agents. Keep in sync with the Xcode app's MARKETING_VERSION.
+    public static let current = "0.1.0"
+
+    /// Accept only short semantic versions from device reports. Older clients and
+    /// malformed self-reported values remain unknown instead of breaking check-in.
+    public static func validated(_ value: String?) -> String? {
+        guard let value, value.utf8.count <= 48,
+              value.range(of: #"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$"#,
+                          options: .regularExpression) != nil else { return nil }
+        return value
+    }
+}
+
 // Portable wire models: no XPC, AppKit, Darwin, or Vapor dependency.
 public struct EnrollmentRequest: Codable, Sendable {
     public var token: String
@@ -113,6 +127,8 @@ public struct FleetReport: Codable, Sendable {
     public var repaired: Bool
     public var error: String?
     public var events: [FleetEvent]
+    // Optional so reports from existing installed agents stay compatible.
+    public var agentVersion: String?
     // Optional to keep older agents and saved reports decodable.
     public var posture: MacPosture?
     public var postureChanges: [PostureChange]?
@@ -122,7 +138,8 @@ public struct FleetReport: Codable, Sendable {
     public var clockAheadSeconds: Int?
     public init(error: String) {
         protocolVersion = 1; observation = nil; repaired = false; self.error = error
-        events = []; posture = nil; postureChanges = nil; lastKnownPosture = nil; clockAheadSeconds = nil
+        events = []; agentVersion = nil; posture = nil; postureChanges = nil
+        lastKnownPosture = nil; clockAheadSeconds = nil
     }
 }
 public struct DeviceCheckIn: Codable, Sendable {

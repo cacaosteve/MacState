@@ -2,11 +2,12 @@ import Foundation
 import Fluent
 import SQLKit
 import Vapor
+import MacStateProtocol
 
 enum InventoryExport {
     static let maxDevices = 10_000
     static let maxBytes = 8 * 1024 * 1024
-    static let header = ["device_id", "name", "enrolled_at_utc", "last_contact_utc", "observed_at_utc", "access", "file_policy", "policy_group", "posture_policy", "macos_version", "hardware_model", "filevault", "firewall"]
+    static let header = ["device_id", "name", "enrolled_at_utc", "last_contact_utc", "observed_at_utc", "access", "file_policy", "policy_group", "posture_policy", "macos_version", "hardware_model", "filevault", "firewall", "macstate_agent_version"]
 
     // Prefix every nonempty device-supplied string, including ones beginning
     // with whitespace or control characters, before CSV quoting. The prefix is
@@ -21,7 +22,8 @@ enum InventoryExport {
     static func row(_ device: Device, policy: PosturePolicy, groups: [UUID: PosturePolicyGroup], now: Date) -> String {
         let formatter = ISO8601DateFormatter()
         func date(_ value: Date?) -> String { value.map { formatter.string(from: $0) } ?? "" }
-        let posture = Pages.report(device)?.posture
+        let report = Pages.report(device)
+        let posture = report?.posture
         let group = device.policyGroupID.flatMap { groups[$0] }
         let effectivePolicy: any PostureRequirementSet = group ?? policy
         return line([device.id?.uuidString ?? "", untrusted(device.name), date(device.enrolledAt),
@@ -30,7 +32,8 @@ enum InventoryExport {
                      Pages.postureCompliance(device, policy: effectivePolicy, now: now).0,
                      untrusted(posture?.macOSVersion), untrusted(posture?.hardwareModel),
                      posture.map { Pages.postureLabel($0.fileVault) } ?? "Unknown",
-                     posture.map { Pages.postureLabel($0.firewall) } ?? "Unknown"])
+                     posture.map { Pages.postureLabel($0.firewall) } ?? "Unknown",
+                     untrusted(AgentVersion.validated(report?.agentVersion))])
     }
     static func render(on db: Database, now: Date = Date()) async throws -> String {
         try await db.transaction { transaction in

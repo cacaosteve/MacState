@@ -181,8 +181,10 @@ enum Pages {
         }
     }
     static func postureSummary(_ device: Device) -> String {
-        guard let posture = report(device)?.posture else { return "No posture report yet" }
-        return "macOS \(escape(posture.macOSVersion)) · FileVault \(postureLabel(posture.fileVault)) · Firewall \(postureLabel(posture.firewall))"
+        guard let report = report(device) else { return "No posture report yet · MacState agent version unknown" }
+        let agent = AgentVersion.validated(report.agentVersion).map(escape) ?? "unknown"
+        guard let posture = report.posture else { return "No posture report yet · MacState agent \(agent)" }
+        return "macOS \(escape(posture.macOSVersion)) · MacState agent \(agent) · FileVault \(postureLabel(posture.fileVault)) · Firewall \(postureLabel(posture.firewall))"
     }
     static func postureProbeDetails(_ posture: MacPosture) -> String? {
         guard let diagnostics = posture.probeDiagnostics else { return nil }
@@ -583,7 +585,7 @@ enum Pages {
         \(snapshot?.clockAheadSeconds.map { "<section class=\"card\"><h2>Clock mismatch</h2><p>At the last accepted observation, the device clock appeared at least \($0) seconds ahead of the server. Check the Mac’s date and time. Its reported observation time was limited to the server’s receipt time.</p></section>" } ?? "")
         \(attention)
         <!-- checkins:start --><section class="card"><h2>Recent check-ins</h2>\(checkInRows.isEmpty ? "<p class=\"empty\">No check-in receipts available.</p>" : "<ul class=\"tokens\">\(checkInRows)</ul>")<p class="muted note">Up to 25 unique batches, shown by server receipt time in UTC. Retries of the same batch are not separate check-ins; an offline snapshot may have been observed earlier. Receipts older than seven days are removed when this device sends a new batch.</p></section><!-- checkins:end -->
-        <section class="card"><h2>Mac posture</h2><p><span class="badge \(postureStatus.1)">\(postureStatus.0)</span></p><p class="muted">Requirements: FileVault \(policy.requireFileVault ? "required" : "optional"); firewall \(policy.requireFirewall ? "required" : "optional"); minimum macOS \(escape(policy.minimumMacOSVersion ?? "none")). Freshness window: \(policy.freshnessSeconds) seconds. Based on the latest device report. \(postureScopeDisclosure)</p>\(posture)</section>
+        <section class="card"><h2>Mac posture</h2><p><span class="badge \(postureStatus.1)">\(postureStatus.0)</span></p><p class="muted">MacState agent version: \(AgentVersion.validated(snapshot?.agentVersion).map(escape) ?? "unknown"). Requirements: FileVault \(policy.requireFileVault ? "required" : "optional"); firewall \(policy.requireFirewall ? "required" : "optional"); minimum macOS \(escape(policy.minimumMacOSVersion ?? "none")). Freshness window: \(policy.freshnessSeconds) seconds. Based on the latest device report. \(postureScopeDisclosure)</p>\(posture)</section>
         <section class="card"><h2>Posture changes</h2>\(postureChanges.isEmpty ? "<p class=\"empty\">No reported posture changes yet.</p>" : "<ul class=\"tokens\">\(postureChanges)</ul>")<p class="muted note">Latest 100 changes. Changes are recorded when the server receives a newer device observation. If a report omits posture, the next available posture is compared with the last known values.</p></section>
         <section class="card"><div class="section-heading"><h2>Latest reported events</h2><a href="/devices/\(device.id!.uuidString)/activity">View retained repairs and failures</a></div>\(snapshot?.error.map { "<p class=\"error\">\(escape($0))</p>" } ?? "")\(events.isEmpty ? "<p class=\"empty\">No events in the latest snapshot.</p>" : events)<p class="muted note">Latest snapshot, up to 100 events. The local policy service's in-memory history resets on restart.</p></section>
         \(deviceAccess)

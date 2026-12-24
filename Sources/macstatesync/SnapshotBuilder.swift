@@ -12,6 +12,7 @@ enum SnapshotBuilder {
         var report: FleetReport
         do { report = try snapshot() }
         catch { report = FleetReport(error: "Local policy service is unavailable") }
+        report.agentVersion = AgentVersion.current
         report.posture = await posture()
         return DeviceCheckIn(observedAt: observedAt, report: report)
     }

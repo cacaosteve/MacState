@@ -54,6 +54,26 @@ final class InventoryExportTests: XCTestCase {
         let row = InventoryExport.row(device, policy: PosturePolicy(requireFileVault: true, requireFirewall: true), groups: [:], now: now)
         XCTAssertTrue(row.contains("\"Compliant\",\"Fleet default\",\"Needs attention\""))
         XCTAssertTrue(row.contains("\"'15.4\",\"'Mac15,3\",\"Enabled\",\"Disabled\""))
+        XCTAssertTrue(row.hasSuffix("\"\"\r\n"), row)
+    }
+
+    func testAgentVersionAppearsInInventoryAndDashboardSummaryButInvalidVersionIsHidden() throws {
+        let now = Date(timeIntervalSince1970: 1000)
+        let device = Device(name: "Mac", platformVersion: "macOS", tokenHash: "hash")
+        device.id = UUID(); device.lastSeen = now; device.observedAt = now
+        var report = FleetReport(error: "ignored")
+        report.agentVersion = AgentVersion.current
+        report.posture = MacPosture(macOSVersion: "15.4", hardwareModel: "Mac15,3", fileVault: .enabled, firewall: .enabled)
+        device.latestReport = String(decoding: try JSONEncoder().encode(report), as: UTF8.self)
+        let row = InventoryExport.row(device, policy: PosturePolicy(requireFileVault: false, requireFirewall: false), groups: [:], now: now)
+        XCTAssertTrue(row.hasSuffix("\"'\(AgentVersion.current)\"\r\n"), row)
+        XCTAssertTrue(Pages.postureSummary(device).contains("MacState agent \(AgentVersion.current)"))
+
+        report.agentVersion = "1.2.3<script>"
+        device.latestReport = String(decoding: try JSONEncoder().encode(report), as: UTF8.self)
+        XCTAssertTrue(InventoryExport.row(device, policy: PosturePolicy(requireFileVault: false, requireFirewall: false), groups: [:], now: now)
+            .hasSuffix("\"\"\r\n"))
+        XCTAssertTrue(Pages.postureSummary(device).contains("MacState agent unknown"))
     }
 
     func testDeviceGroupOverridesFleetDefaultAndAppearsInExport() throws {
