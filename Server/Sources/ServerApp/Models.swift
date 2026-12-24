@@ -92,17 +92,27 @@ enum PostureHistory {
     static let capacity = 100
 
     static func appending(_ existing: [PostureChange], from previous: MacPosture?, to current: MacPosture?,
-                          observedAt: Date) -> [PostureChange] {
+                          previousAgentVersion: String? = nil, currentAgentVersion: String? = nil,
+                          hasPreviousReport: Bool = false, observedAt: Date) -> [PostureChange] {
         var changes = existing
-        guard let previous, let current else { return changes }
-        let differences = [
-            ("macOS version", previous.macOSVersion, current.macOSVersion),
-            ("Hardware model", previous.hardwareModel, current.hardwareModel),
-            ("FileVault", previous.fileVault.rawValue, current.fileVault.rawValue),
-            ("Firewall", previous.firewall.rawValue, current.firewall.rawValue)
-        ]
-        for (field, before, after) in differences where before != after {
-            changes.append(PostureChange(observedAt: observedAt, field: field, previous: before, current: after))
+        if let previous, let current {
+            let differences = [
+                ("macOS version", previous.macOSVersion, current.macOSVersion),
+                ("Hardware model", previous.hardwareModel, current.hardwareModel),
+                ("FileVault", previous.fileVault.rawValue, current.fileVault.rawValue),
+                ("Firewall", previous.firewall.rawValue, current.firewall.rawValue)
+            ]
+            for (field, before, after) in differences where before != after {
+                changes.append(PostureChange(observedAt: observedAt, field: field, previous: before, current: after))
+            }
+        }
+        if hasPreviousReport {
+            let before = AgentVersion.validated(previousAgentVersion) ?? "unknown"
+            let after = AgentVersion.validated(currentAgentVersion) ?? "unknown"
+            if before != after {
+                changes.append(PostureChange(observedAt: observedAt, field: "MacState agent version",
+                                             previous: before, current: after))
+            }
         }
         if changes.count > capacity { changes.removeFirst(changes.count - capacity) }
         return changes

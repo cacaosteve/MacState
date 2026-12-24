@@ -1146,7 +1146,8 @@ func registerRoutes(_ app: Application, web: WebConfiguration, alertWebhookEnabl
                 acceptedReport.clockAheadSeconds = ObservationTime.clockAheadSeconds(input.observedAt, received: receivedAt)
                 acceptedReport.postureChanges = PostureHistory.appending(
                     previous?.postureChanges ?? [], from: comparison, to: input.report.posture,
-                    observedAt: observedAt)
+                    previousAgentVersion: previous?.agentVersion, currentAgentVersion: acceptedReport.agentVersion,
+                    hasPreviousReport: previous != nil, observedAt: observedAt)
                 let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
                 device.observedAt = observedAt
                 device.latestReport = String(decoding: try encoder.encode(acceptedReport), as: UTF8.self)

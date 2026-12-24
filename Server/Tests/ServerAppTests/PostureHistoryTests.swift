@@ -70,4 +70,23 @@ final class PostureHistoryTests: XCTestCase {
         XCTAssertEqual(PostureHistory.appending(history, from: current, to: current,
                                                 observedAt: Date(timeIntervalSince1970: 20)), history)
     }
+
+    func testAgentVersionChangesAppendToHistoryOnlyAfterAPreviousReport() {
+        let observed = Date(timeIntervalSince1970: 30)
+        let initial = PostureHistory.appending([], from: nil, to: nil,
+            currentAgentVersion: "0.1.0", hasPreviousReport: false, observedAt: observed)
+        XCTAssertTrue(initial.isEmpty)
+
+        let upgraded = PostureHistory.appending(initial, from: nil, to: nil,
+            previousAgentVersion: "0.1.0", currentAgentVersion: "0.2.0", hasPreviousReport: true,
+            observedAt: observed.addingTimeInterval(10))
+        XCTAssertEqual(upgraded, [PostureChange(observedAt: observed.addingTimeInterval(10),
+            field: "MacState agent version", previous: "0.1.0", current: "0.2.0")])
+
+        let unsupported = PostureHistory.appending(upgraded, from: nil, to: nil,
+            previousAgentVersion: "0.2.0", currentAgentVersion: "0.2.0-rc.1", hasPreviousReport: true,
+            observedAt: observed.addingTimeInterval(20))
+        XCTAssertEqual(unsupported.last, PostureChange(observedAt: observed.addingTimeInterval(20),
+            field: "MacState agent version", previous: "0.2.0", current: "0.2.0-rc.1"))
+    }
 }
