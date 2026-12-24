@@ -77,7 +77,7 @@ jobs:
   publish-server-image:
     name: Publish versioned server image
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, linux-server-image]
+    needs: [linux-server-image]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
