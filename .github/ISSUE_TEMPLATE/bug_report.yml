@@ -1,0 +1,70 @@
+name: Bug report
+description: Report a reproducible MacState problem
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Do not include device tokens, passwords, private keys, enrollment links,
+        database contents, or unredacted device reports.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Mac app or enrollment
+        - Fleet server or dashboard
+        - Local policy daemon or XPC
+        - Endpoint Security file activity
+        - Installation or upgrade
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      placeholder: "e.g. 15.4.1; write N/A if server-only"
+    validations:
+      required: true
+  - type: input
+    id: macstate-version
+    attributes:
+      label: MacState version or commit
+      placeholder: "e.g. 0.2.0 or a short commit hash"
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      options:
+        - Local Xcode demo
+        - Installed Mac agent
+        - Self-hosted server
+        - CI or development checkout
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include only redacted, non-sensitive details.
+      placeholder: "1. ...\n2. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Paste redacted logs or error text if useful.
+    validations:
+      required: true

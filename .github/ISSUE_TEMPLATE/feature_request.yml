@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest a user or administrator capability
+title: "[Feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Describe the fleet workflow and the decision this feature should help
+        someone make. Do not include device credentials or private device data.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      placeholder: "As a ... I need ... because ..."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or constraints
+      description: Include security, privacy, offline, and deployment constraints when relevant.
