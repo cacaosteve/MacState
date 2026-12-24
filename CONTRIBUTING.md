@@ -6,24 +6,19 @@ MacState is a macOS fleet visibility project with a Swift agent, a Vapor/Postgre
 
 Use a current macOS and Xcode installation for the Swift packages, app builds, and launchd integration checks. GitHub Actions is disabled for this repository and the workflow is manual-dispatch-only in source; run these checks locally.
 
-Run the core checks from the repository root:
+Run the core checks from the repository root. This also builds the standard and Endpoint Security Xcode schemes without distribution signing:
 
 ```sh
-swift test
-swift test --package-path Server
-python3 -m unittest discover -s Tests -p '*_test.py'
-./scripts/lab-test.sh
-./scripts/app-smoke-test.sh
+./scripts/validate-local.sh
 ```
 
-The launchd lab requires a logged-in GUI session. It creates temporary jobs and removes them when the run finishes. The app smoke test exercises the app model and helper lifecycle without requiring you to operate the window. On Linux, the self-host deployment check builds and exercises a disposable HTTPS/PostgreSQL stack:
+The launchd lab requires a logged-in GUI session. It creates temporary jobs and removes them when the run finishes. The app smoke test exercises the app model and helper lifecycle without requiring you to operate the window. To also build the production server image and exercise the full disposable HTTPS/PostgreSQL deployment, including the 10,000-device fleet traversal, run:
 
 ```sh
-docker build -f Server/Dockerfile -t macstate-server:local .
-python3 scripts/selfhost-test.py --image macstate-server:local --skip-agent-tls-check
+./scripts/validate-local.sh --self-host
 ```
 
-The skipped check is only the final real-Mac helper certificate-trust probe; the server, HTTPS, database, enrollment, check-in, backup, restore, and upgrade checks still run.
+The self-host option requires Docker or OrbStack. Its skipped check is only the final real-Mac helper certificate-trust probe; the server, HTTPS, database, enrollment, check-in, backup, restore, upgrade, and fleet traversal checks still run.
 
 ## Change guidelines
 
