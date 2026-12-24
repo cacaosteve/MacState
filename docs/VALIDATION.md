@@ -503,3 +503,10 @@ The server and actual demo sync job are left running for use. This is local deve
 - Corrected the self-host guide's stale MFA statement and clarified that the system-domain helper's Keychain access remains unverified until a real logout/reboot rehearsal.
 - Improved webhook worker diagnostics: delivery failures log a constrained category, while database/policy/queue failures log a fixed worker stage. Tests confirm the stage vocabulary is stable; raw runtime errors, endpoint URLs, and payloads remain out of logs. The full Vapor suite passed with 73 tests.
 - Fixed delivered-webhook retention so the worker prunes records older than 30 days on every serialized capture pass, even when the fleet alert fingerprint is unchanged. The isolated HTTPS/Postgres webhook integration seeded a 31-day-old delivery in an otherwise quiet fleet and confirmed it was removed; the full Vapor suite passed all 73 tests.
+
+## MDM deployment preparation, December 24, 2026
+
+- Added a device-channel System Extensions profile template that explicitly allowlists only `com.nexatrode.macstate.endpoint` for the Nexatrode team and restricts that team's extension type to Endpoint Security. User overrides stay enabled so the profile does not lock down approvals for unrelated teams.
+- Documented Full Disk Access as a separate, broad TCC grant scoped to the signed extension's bundle identifier and designated code requirement. The guide requires deriving that requirement from the final distribution-signed build and discloses that the permission itself is not limited to the managed file.
+- Added a regression test that parses the profile XML after substituting distinct UUIDs and checks the exact extension and extension-type allowlists, plus the guide's privacy and validation disclosures. The focused test passed and the complete Python suite passed 172 tests.
+- A real MDM service, distribution-signed release, PPPC profile, and managed test Mac remain unverified. The template must be rendered and validated in the target MDM before use.

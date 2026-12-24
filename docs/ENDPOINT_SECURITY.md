@@ -4,6 +4,8 @@ Open `MacState.xcodeproj` and choose **MacState Endpoint Security → My Mac**. 
 
 The only monitored file is `/Library/Application Support/MacState/state/managed.json`. The monitor works independently of the server, fleet enrollment and policy checks. Changing the Policy tab to Local demo leaves this target unchanged.
 
+For a future managed rollout, see the [MDM deployment guide](MDM_DEPLOYMENT.md). It covers a narrow system-extension allowlist and the separate Full Disk Access payload; neither has been validated with a distribution release and live MDM service.
+
 ## Sign and activate
 
 1. Confirm the installed LaunchDaemon is available with `./scripts/macstate.sh status` as the operator who prepared the install. For a new machine follow [Install the LaunchDaemon](../README.md#install-the-launchdaemon). Its root-owned configuration identifies the operator allowed to view activity.
