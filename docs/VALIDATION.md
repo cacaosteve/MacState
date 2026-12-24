@@ -539,3 +539,13 @@ The server and actual demo sync job are left running for use. This is local deve
 - Added a persistent systemd user timer for unattended self-host backups on Linux, with a oneshot service, private unit files, escaped arguments, and `NoNewPrivileges`, `PrivateTmp`, and `ProtectSystem` restrictions. Installation refuses to proceed until systemd lingering is enabled so the user manager remains active after logout.
 - The shared deployment status command now checks systemd timer enablement, activity, lingering, and recent verified archives on Linux. Updated the self-host guide for Linux installation and restic setup.
 - Scheduler and deployment-status tests passed (31 tests, with the native parser check skipped on macOS), and the full Python suite passed (184 tests, one skip). Added Linux CI coverage for systemd-specific scheduler and deployment-status tests, including a `systemd-analyze --user verify` check. macOS LaunchAgent and installer tests remain in macOS CI. A live scheduled backup still needs to be exercised on a real Linux user manager.
+
+## Installed root LaunchDaemon XPC load sample, December 24, 2026
+
+- Exercised the installed root daemon through the normal installed CLI and root-owned configuration with `scripts/xpc-load-test.py`, using 6 concurrent workers and 8 read-only status requests per worker. All 48 requests returned compliant reports; observed latency was 28.822 ms minimum, 49.106 ms median, 93.896 ms p95, and 109.001 ms maximum.
+- Rechecked `./scripts/macstate.sh --summary status` and `launchctl print system/dev.macstate.agent` afterward. The service remained running and the managed file remained compliant. This is a bounded burst, not a prolonged soak or fleet-scale test.
+
+## Local macOS validation while hosted runner was unavailable
+
+- On the same source commit, `swift test` passed all 53 agent/service tests and `swift test --package-path Server` passed all 79 Vapor tests. The launchd/XPC lab passed its authority, repair, timer, and crash-recovery checks; its 48-request user-session burst had zero failures. The app smoke test passed its XPC, reconciliation, stale-state, and stop/unload checks. Both standard and Endpoint Security Xcode schemes built successfully with signing disabled.
+- GitHub's `macOS tests and app build` job remained queued with no assigned runner and was cancelled after 15 minutes. The Linux CI job passed its systemd tests, production server image build, HTTPS/PostgreSQL deployment integration, and encrypted SFTP backup/restore integration.
