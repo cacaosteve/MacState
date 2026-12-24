@@ -22,10 +22,11 @@ backup_spec=importlib.util.spec_from_file_location('macstate_selfhost_backup_sch
 backup_schedule=importlib.util.module_from_spec(backup_spec); backup_spec.loader.exec_module(backup_schedule)
 
 def scheduled_backup_status(directory, *, runner=subprocess.run, now=None):
-    if sys.platform!='darwin':
+    if sys.platform!='darwin' and not sys.platform.startswith('linux'):
         return {'available':False,'configured':None,'healthy':None,
-                'detail':'LaunchAgent backup status is available only on macOS hosts.'}
-    target=backup_schedule.agent_path()
+                'detail':'Scheduled backup status is available only on macOS and Linux hosts.'}
+    target=(backup_schedule.agent_path() if sys.platform=='darwin'
+            else backup_schedule.systemd_timer_path())
     try:
         loaded,detail,backup_ok=backup_schedule.status(path=target,backup_directory=directory,
                                                        run=runner,now=now)
@@ -165,7 +166,7 @@ def render(report):
                                    'enabled; secret invalid' if hook['enabled'] else 'disabled'))
     backup=report['backup']
     if not backup['available']:
-        lines.append('Scheduled backup: status unavailable on this host (macOS LaunchAgent required)')
+        lines.append('Scheduled backup: status unavailable on this host (macOS LaunchAgent or Linux systemd user timer required)')
     elif not backup['configured']:
         lines.append('Scheduled backup: not installed ('+backup['detail'].replace('\n','; ')+')')
     else:

@@ -21,6 +21,8 @@ spec=importlib.util.spec_from_file_location('macstate_selfhost_compose',root/'sc
 compose=importlib.util.module_from_spec(spec); spec.loader.exec_module(compose)
 init=compose.init
 LABEL='com.macstate.selfhost.daily-backup'
+SYSTEMD_SERVICE=LABEL+'.service'
+SYSTEMD_TIMER=LABEL+'.timer'
 RETENTION=14
 OFFSITE_KEEP_DAILY=14
 OFFSITE_KEEP_WEEKLY=8
@@ -67,6 +69,18 @@ def validate_offsite(repository, password_file, *, restic_path=None, deployment_
 def agent_path(home=None):
     return Path(home or Path.home())/'Library'/'LaunchAgents'/(LABEL+'.plist')
 
+def systemd_user_dir(home=None):
+    return Path(home or Path.home())/'.config'/'systemd'/'user'
+
+def systemd_timer_path(home=None):
+    return systemd_user_dir(home)/SYSTEMD_TIMER
+
+def systemd_quote(value):
+    value=str(value)
+    if any(character in value for character in '\0\n\r'):
+        raise ValueError('systemd unit arguments cannot contain control characters')
+    return '"'+value.replace('\\','\\\\').replace('"','\\"').replace('%','%%').replace('\t','\\t')+'"'
+
 def build_plist(config, *, docker_path, python_path=sys.executable, offsite_repository=None, restic_password_file=None,
                 offsite_keep_daily=OFFSITE_KEEP_DAILY, offsite_keep_weekly=OFFSITE_KEEP_WEEKLY,
                 offsite_keep_monthly=OFFSITE_KEEP_MONTHLY):
@@ -88,6 +102,93 @@ def build_plist(config, *, docker_path, python_path=sys.executable, offsite_repo
         'LowPriorityIO':True,
         'EnvironmentVariables':{'PATH':str(Path(docker_path).parent)+':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'},
     }
+
+def build_systemd_units(config, *, docker_path, python_path=sys.executable, restic_path=None,
+                        offsite_repository=None, restic_password_file=None,
+                        offsite_keep_daily=OFFSITE_KEEP_DAILY, offsite_keep_weekly=OFFSITE_KEEP_WEEKLY,
+                        offsite_keep_monthly=OFFSITE_KEEP_MONTHLY):
+    validate_offsite(offsite_repository,restic_password_file,deployment_directory=Path(config).absolute().parent)
+    validate_offsite_retention(offsite_keep_daily,offsite_keep_weekly,offsite_keep_monthly)
+    config=Path(config).absolute()
+    script=(root/'scripts/selfhost-backup-schedule.py').resolve()
+    arguments=[str(Path(python_path).resolve()),str(script),'--config',str(config)]
+    if offsite_repository is not None:
+        arguments += ['--offsite-repository',offsite_repository,'--restic-password-file',str(Path(restic_password_file).absolute()),
+                      '--offsite-keep-daily',str(offsite_keep_daily),'--offsite-keep-weekly',str(offsite_keep_weekly),
+                      '--offsite-keep-monthly',str(offsite_keep_monthly)]
+    arguments += ['run']
+    search_path=[str(Path(docker_path).resolve().parent)]
+    if restic_path is not None: search_path.append(str(Path(restic_path).resolve().parent))
+    search_path += ['/usr/local/sbin','/usr/local/bin','/usr/sbin','/usr/bin','/sbin','/bin']
+    command=' '.join(systemd_quote(argument) for argument in arguments)
+    service='\n'.join([
+        '[Unit]',
+        'Description=MacState daily verified self-host backup',
+        'After=network-online.target',
+        '',
+        '[Service]',
+        'Type=oneshot',
+        'WorkingDirectory='+systemd_quote(root),
+        'Environment='+systemd_quote('HOME='+str(Path.home())),
+        'Environment='+systemd_quote('PATH='+':'.join(search_path)),
+        'UMask=0077',
+        'NoNewPrivileges=true',
+        'PrivateTmp=true',
+        'ProtectSystem=full',
+        'ExecStart='+command,
+        ''
+    ])
+    timer='\n'.join([
+        '[Unit]',
+        'Description=Run MacState verified backup daily',
+        '',
+        '[Timer]',
+        'OnCalendar=*-*-* 03:15:00',
+        'Persistent=true',
+        'AccuracySec=1min',
+        'RandomizedDelaySec=5min',
+        'Unit='+SYSTEMD_SERVICE,
+        '',
+        '[Install]',
+        'WantedBy=timers.target',
+        ''
+    ])
+    return {'service':service,'timer':timer}
+
+def write_systemd_unit(path, text):
+    path=Path(path).absolute(); directory=path.parent
+    if not directory.exists(): directory.mkdir(mode=0o700,parents=True)
+    info=directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o022:
+        raise ValueError('systemd user unit directory must be a real, user-owned directory')
+    fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    temporary='.'+path.name+'.'+os.urandom(12).hex()
+    try:
+        try:
+            current=os.stat(path.name,dir_fd=fd,follow_symlinks=False)
+            if not stat.S_ISREG(current.st_mode) or current.st_nlink!=1 or current.st_uid!=os.getuid() or current.st_mode&0o077:
+                raise ValueError('Existing systemd user unit is unsafe')
+            init.require_private(path)
+            identity=(current.st_dev,current.st_ino)
+        except FileNotFoundError: identity=None
+        descriptor=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=fd)
+        try:
+            with os.fdopen(descriptor,'wb',closefd=False) as stream:
+                stream.write(text.encode('utf-8')); stream.flush(); os.fsync(stream.fileno())
+        finally: os.close(descriptor)
+        init.require_private(directory/temporary)
+        try: current=os.stat(path.name,dir_fd=fd,follow_symlinks=False)
+        except FileNotFoundError: current=None
+        if identity is None:
+            if current is not None: raise ValueError('systemd user unit changed while being installed')
+        elif current is None or (current.st_dev,current.st_ino)!=identity:
+            raise ValueError('systemd user unit changed while being installed')
+        os.replace(temporary,path.name,src_dir_fd=fd,dst_dir_fd=fd); os.fsync(fd)
+    finally:
+        try: os.unlink(temporary,dir_fd=fd)
+        except FileNotFoundError: pass
+        os.close(fd)
+    return path
 
 def write_agent(path, payload):
     path=Path(path).absolute(); directory=path.parent
@@ -262,7 +363,8 @@ def run_backup(config, *, runner=subprocess.run, now=None, offsite_repository=No
 def install(config, *, path=None, run=subprocess.run, offsite_repository=None, restic_password_file=None,
             offsite_keep_daily=OFFSITE_KEEP_DAILY, offsite_keep_weekly=OFFSITE_KEEP_WEEKLY,
             offsite_keep_monthly=OFFSITE_KEEP_MONTHLY):
-    if sys.platform!='darwin': raise ValueError('The scheduled backup LaunchAgent is available on macOS hosts')
+    if not (sys.platform=='darwin' or sys.platform.startswith('linux')):
+        raise ValueError('Scheduled backups are available on macOS and Linux hosts')
     config,values=compose.load_config(config)
     compose.validate_database_secrets(config.parent)
     validate_offsite(offsite_repository,restic_password_file,deployment_directory=config.parent)
@@ -271,6 +373,26 @@ def install(config, *, path=None, run=subprocess.run, offsite_repository=None, r
         raise ValueError('Install restic and make it available in PATH before enabling off-site backups')
     docker=shutil.which('docker')
     if not docker: raise ValueError('Docker was not found in PATH; install with the same account that can run Docker')
+    if sys.platform.startswith('linux'):
+        systemctl=shutil.which('systemctl')
+        if not systemctl: raise ValueError('systemctl was not found; install systemd before enabling scheduled backups')
+        loginctl=shutil.which('loginctl')
+        if not loginctl: raise ValueError('loginctl was not found; systemd user lingering is required for unattended backups')
+        linger=run([loginctl,'show-user',str(os.getuid()),'-p','Linger','--value'],
+                   capture_output=True,text=True,check=False,timeout=10)
+        if linger.returncode!=0 or (linger.stdout or '').strip()!='yes':
+            raise ValueError('Enable unattended systemd user timers first: sudo '+loginctl+' enable-linger '+str(os.getuid()))
+        restic=shutil.which('restic') if offsite_repository is not None else None
+        units=build_systemd_units(config,docker_path=docker,restic_path=restic,
+            offsite_repository=offsite_repository,restic_password_file=restic_password_file,
+            offsite_keep_daily=offsite_keep_daily,offsite_keep_weekly=offsite_keep_weekly,
+            offsite_keep_monthly=offsite_keep_monthly)
+        directory=systemd_user_dir()
+        write_systemd_unit(directory/SYSTEMD_SERVICE,units['service'])
+        target=write_systemd_unit(directory/SYSTEMD_TIMER,units['timer'])
+        run([systemctl,'--user','daemon-reload'],check=True,timeout=15)
+        run([systemctl,'--user','enable','--now',SYSTEMD_TIMER],check=True,timeout=15)
+        return target
     target=write_agent(path or agent_path(),build_plist(config,docker_path=docker,
         offsite_repository=offsite_repository,restic_password_file=restic_password_file,
         offsite_keep_daily=offsite_keep_daily,offsite_keep_weekly=offsite_keep_weekly,
@@ -281,6 +403,23 @@ def install(config, *, path=None, run=subprocess.run, offsite_repository=None, r
     return target
 
 def remove(*, path=None, run=subprocess.run):
+    if sys.platform.startswith('linux'):
+        directory=systemd_user_dir()
+        service=directory/SYSTEMD_SERVICE; timer=Path(path or directory/SYSTEMD_TIMER).absolute()
+        present=[candidate for candidate in (service,timer) if os.path.lexists(candidate)]
+        if not present: return False
+        systemctl=shutil.which('systemctl')
+        if not systemctl: raise ValueError('systemctl was not found; cannot safely unload the scheduled backup timer')
+        run([systemctl,'--user','disable','--now',SYSTEMD_TIMER],capture_output=True,text=True,check=False,timeout=15)
+        run([systemctl,'--user','stop',SYSTEMD_SERVICE],capture_output=True,text=True,check=False,timeout=15)
+        for candidate in present:
+            init.require_private(candidate)
+            info=candidate.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.getuid():
+                raise ValueError('Existing systemd user unit is unsafe')
+            candidate.unlink()
+        run([systemctl,'--user','daemon-reload'],check=True,timeout=15)
+        return True
     target=Path(path or agent_path()).absolute()
     try:
         init.require_private(target)
@@ -334,6 +473,30 @@ def recent_backup_status(directory, *, now=None):
     return outcome=='succeeded' and 0<=hours<=36,message
 
 def status(*, path=None, backup_directory=None, run=subprocess.run, now=None):
+    if sys.platform.startswith('linux'):
+        directory=systemd_user_dir()
+        timer=Path(path or directory/SYSTEMD_TIMER).absolute()
+        if not os.path.lexists(timer):
+            backup_ok,backup_message=recent_backup_status(backup_directory,now=now) if backup_directory else (False,'Last scheduled run: unavailable.')
+            return False,'Daily backup systemd user timer is not installed.\n'+backup_message,backup_ok
+        init.require_private(timer)
+        service=timer.parent/SYSTEMD_SERVICE
+        init.require_private(service)
+        systemctl=shutil.which('systemctl') or '/usr/bin/systemctl'
+        loginctl=shutil.which('loginctl') or '/usr/bin/loginctl'
+        try:
+            linger=run([loginctl,'show-user',str(os.getuid()),'-p','Linger','--value'],capture_output=True,text=True,check=False,timeout=10)
+            enabled=run([systemctl,'--user','is-enabled',SYSTEMD_TIMER],capture_output=True,text=True,check=False,timeout=10)
+            active=run([systemctl,'--user','is-active',SYSTEMD_TIMER],capture_output=True,text=True,check=False,timeout=10)
+        except (OSError,subprocess.SubprocessError):
+            linger=enabled=active=subprocess.CompletedProcess([],1,'','')
+        lingering=linger.returncode==0 and (linger.stdout or '').strip()=='yes'
+        on=enabled.returncode==0 and (enabled.stdout or '').strip() in {'enabled','enabled-runtime'}
+        active_now=active.returncode==0 and (active.stdout or '').strip()=='active'
+        message=('Daily backup systemd user timer is enabled and active with lingering.' if on and active_now and lingering else
+                 'Daily backup systemd user timer is not ready for unattended runs; verify lingering and run install again.')
+        backup_ok,backup_message=recent_backup_status(backup_directory,now=now) if backup_directory else (False,'Last scheduled run: unavailable.')
+        return on and active_now and lingering,message+'\n'+backup_message,backup_ok
     target=Path(path or agent_path()).absolute()
     if not os.path.lexists(target):
         backup_ok,backup_message=recent_backup_status(backup_directory,now=now) if backup_directory else (False,'Last scheduled run: unavailable.')
@@ -371,10 +534,11 @@ def main():
         target=install(args.config,offsite_repository=args.offsite_repository,restic_password_file=args.restic_password_file,
             offsite_keep_daily=args.offsite_keep_daily,offsite_keep_weekly=args.offsite_keep_weekly,
             offsite_keep_monthly=args.offsite_keep_monthly)
-        print('Daily backup installed:',target,'(runs at 03:15 local time; keeps',RETENTION,'local verified archives)')
+        scheduler='systemd user timer' if sys.platform.startswith('linux') else 'LaunchAgent'
+        print('Daily backup installed:',target,'('+scheduler+' runs around 03:15 local time; keeps',RETENTION,'local verified archives)')
         return 0
     if args.action=='remove':
-        print('Daily backup removed.' if remove() else 'Daily backup was not installed.'); return 0
+        print('Daily backup schedule removed.' if remove() else 'Daily backup was not installed.'); return 0
     if args.action=='status':
         loaded,message,backup_ok=status(backup_directory=Path(args.config).absolute().parent)
         print(message); return 0 if loaded and backup_ok else 1

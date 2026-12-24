@@ -80,10 +80,30 @@ class SelfHostStatusTests(unittest.TestCase):
                 self.assertTrue(failed['configured'])
                 self.assertFalse(failed['healthy'])
                 self.assertIn('Last scheduled run: failed',failed['detail'])
-            with mock.patch.object(status.sys,'platform','linux'):
+            with mock.patch.object(status.sys,'platform','freebsd'):
                 unsupported=status.scheduled_backup_status(directory)
             self.assertFalse(unsupported['available'])
             self.assertIsNone(unsupported['healthy'])
+
+    def test_scheduled_backup_status_supports_linux_systemd_user_timer(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory=Path(folder)/'deployment'; directory.mkdir(mode=0o700)
+            unit_dir=Path(folder)/'systemd-user'; unit_dir.mkdir(mode=0o700)
+            timer=unit_dir/'com.macstate.selfhost.daily-backup.timer'
+            service=unit_dir/'com.macstate.selfhost.daily-backup.service'
+            with mock.patch.object(status.sys,'platform','linux'), \
+                 mock.patch.object(status.backup_schedule,'systemd_timer_path',return_value=timer):
+                missing=status.scheduled_backup_status(directory)
+                self.assertTrue(missing['available'])
+                self.assertFalse(missing['configured'])
+                self.assertFalse(missing['healthy'])
+                timer.write_text('[Timer]\n'); timer.chmod(0o600)
+                service.write_text('[Service]\n'); service.chmod(0o600)
+                with mock.patch.object(status.backup_schedule,'status',return_value=(True,
+                        'Daily backup systemd user timer is enabled and active.\nLast scheduled run: succeeded.',True)):
+                    loaded=status.scheduled_backup_status(directory)
+            self.assertTrue(loaded['available'] and loaded['configured'] and loaded['healthy'])
+            self.assertIn('systemd user timer',loaded['detail'])
 
     def test_reads_expiry_from_the_live_tls_peer(self):
         with tempfile.TemporaryDirectory() as folder:

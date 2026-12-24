@@ -56,6 +56,103 @@ class SelfHostBackupScheduleTests(unittest.TestCase):
         self.assertIn(str(self.config),payload['ProgramArguments'])
         self.assertEqual(payload['ProgramArguments'][-1],'run')
 
+    def test_systemd_user_units_are_daily_persistent_and_do_not_embed_secrets(self):
+        repository='sftp:backup@backup.example.test:/srv/macstate/repository'
+        units=schedule.build_systemd_units(self.config,docker_path='/opt/docker/bin/docker',
+            python_path='/usr/bin/python3',restic_path='/opt/restic/bin/restic',
+            offsite_repository=repository,restic_password_file=self.password)
+        service=units['service']; timer=units['timer']
+        self.assertIn('Type=oneshot',service)
+        self.assertIn('ProtectSystem=full',service)
+        self.assertIn('NoNewPrivileges=true',service)
+        self.assertIn('Environment="PATH=/opt/docker/bin:/opt/restic/bin:',service)
+        self.assertIn('ExecStart="/usr/bin/python3"',service)
+        self.assertIn('--config',service); self.assertIn(str(self.config),service)
+        self.assertIn(repository,service); self.assertIn(str(self.password),service)
+        self.assertNotIn('restic-secret-for-tests',service)
+        self.assertIn('OnCalendar=*-*-* 03:15:00',timer)
+        self.assertIn('Persistent=true',timer)
+        self.assertIn('WantedBy=timers.target',timer)
+
+    def test_systemd_argument_escaping_rejects_newlines_and_escapes_specifiers(self):
+        self.assertEqual(schedule.systemd_quote('/tmp/a "quoted" %path'),
+                         '"/tmp/a \\"quoted\\" %%path"')
+        with self.assertRaisesRegex(ValueError,'control characters'):
+            schedule.systemd_quote('/tmp/bad\npath')
+
+    def test_systemd_install_writes_private_units_and_enables_persistent_timer(self):
+        home=self.root/'home'; home.mkdir(mode=0o700)
+        calls=[]
+        def runner(command,**kwargs):
+            calls.append(command)
+            if command[0]=='/usr/bin/loginctl':
+                return subprocess.CompletedProcess(command,0,'yes\n','')
+            return subprocess.CompletedProcess(command,0,'','')
+        with mock.patch.object(schedule.sys,'platform','linux'), \
+             mock.patch.object(schedule.Path,'home',return_value=home), \
+             mock.patch.object(schedule.shutil,'which',side_effect=lambda name: {
+                 'docker':'/usr/bin/docker','systemctl':'/usr/bin/systemctl','loginctl':'/usr/bin/loginctl'}.get(name)), \
+             mock.patch.object(schedule.init,'require_private'), \
+             mock.patch.object(schedule.compose,'validate_database_secrets'):
+            target=schedule.install(self.config,run=runner)
+        service=home/'.config'/'systemd'/'user'/schedule.SYSTEMD_SERVICE
+        timer=home/'.config'/'systemd'/'user'/schedule.SYSTEMD_TIMER
+        self.assertEqual(target,timer)
+        self.assertEqual(service.stat().st_mode&0o777,0o600)
+        self.assertEqual(timer.stat().st_mode&0o777,0o600)
+        self.assertEqual(calls,[['/usr/bin/loginctl','show-user',str(os.getuid()),'-p','Linger','--value'],
+                                ['/usr/bin/systemctl','--user','daemon-reload'],
+                                ['/usr/bin/systemctl','--user','enable','--now',schedule.SYSTEMD_TIMER]])
+
+    def test_systemd_status_requires_enabled_active_timer_and_recent_verified_archive(self):
+        home=self.root/'home'; home.mkdir(mode=0o700)
+        directory=schedule.systemd_user_dir(home); directory.mkdir(mode=0o700,parents=True)
+        timer=directory/schedule.SYSTEMD_TIMER; service=directory/schedule.SYSTEMD_SERVICE
+        timer.write_text('[Timer]\n'); timer.chmod(0o600)
+        service.write_text('[Service]\n'); service.chmod(0o600)
+        backups=self.directory/'backups'; backups.mkdir(mode=0o700)
+        archive=backups/'macstate-20260102T031500Z-00000001.dump'; archive.write_text('verified'); archive.chmod(0o600)
+        log=backups/'scheduled.log'; log.write_text('2026-01-02T03:16:00+00:00 backup succeeded; done\n'); log.chmod(0o600)
+        now=datetime(2026,1,2,4,0,tzinfo=timezone.utc)
+        def runner(command,**kwargs):
+            if command[0]=='/usr/bin/loginctl':
+                return subprocess.CompletedProcess(command,0,'yes\n','')
+            if command[-2:] == ['is-enabled',schedule.SYSTEMD_TIMER]:
+                return subprocess.CompletedProcess(command,0,'enabled\n','')
+            if command[-2:] == ['is-active',schedule.SYSTEMD_TIMER]:
+                return subprocess.CompletedProcess(command,0,'active\n','')
+            return subprocess.CompletedProcess(command,1,'unknown\n','')
+        with mock.patch.object(schedule.sys,'platform','linux'), \
+             mock.patch.object(schedule.Path,'home',return_value=home), \
+             mock.patch.object(schedule.shutil,'which',side_effect=lambda name: {
+                 'systemctl':'/usr/bin/systemctl','loginctl':'/usr/bin/loginctl'}.get(name)), \
+             mock.patch.object(schedule.init,'require_private'):
+            loaded,message,ready=schedule.status(backup_directory=self.directory,run=runner,now=now)
+            self.assertTrue(loaded and ready); self.assertIn('systemd user timer is enabled and active with lingering',message)
+            failed,message,ready=schedule.status(backup_directory=self.directory,
+                run=lambda command,**kwargs:subprocess.CompletedProcess(command,1,'inactive\n',''),now=now)
+        self.assertFalse(failed); self.assertTrue(ready)
+
+    def test_systemd_remove_disables_timer_and_removes_only_owned_units(self):
+        home=self.root/'home'; home.mkdir(mode=0o700)
+        directory=home/'.config'/'systemd'/'user'; directory.mkdir(mode=0o700,parents=True)
+        service=directory/schedule.SYSTEMD_SERVICE; timer=directory/schedule.SYSTEMD_TIMER
+        service.write_text('[Service]\n'); service.chmod(0o600)
+        timer.write_text('[Timer]\n'); timer.chmod(0o600)
+        calls=[]
+        def runner(command,**kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command,0,'','')
+        with mock.patch.object(schedule.sys,'platform','linux'), \
+             mock.patch.object(schedule.Path,'home',return_value=home), \
+             mock.patch.object(schedule.shutil,'which',return_value='/usr/bin/systemctl'), \
+             mock.patch.object(schedule.init,'require_private'):
+            self.assertTrue(schedule.remove(run=runner))
+        self.assertFalse(service.exists()); self.assertFalse(timer.exists())
+        self.assertEqual(calls,[['/usr/bin/systemctl','--user','disable','--now',schedule.SYSTEMD_TIMER],
+                                ['/usr/bin/systemctl','--user','stop',schedule.SYSTEMD_SERVICE],
+                                ['/usr/bin/systemctl','--user','daemon-reload']])
+
     def test_agent_install_is_owner_only_and_remove_refuses_links(self):
         launch_agents=self.root/'Library'/'LaunchAgents'
         target=schedule.write_agent(launch_agents/(schedule.LABEL+'.plist'),
