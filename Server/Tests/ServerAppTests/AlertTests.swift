@@ -180,6 +180,29 @@ final class AlertTests: XCTestCase {
         XCTAssertTrue(Pages.activeAlerts(mac, policy: policy).isEmpty)
     }
 
+    func testAlertIdentityDoesNotChangeWithClockOffsetDetails() throws {
+        let now = Date()
+        let deviceID = UUID()
+        let mac = try device("Clock Mac")
+        mac.id = deviceID
+        var report = try XCTUnwrap(Pages.report(mac))
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        let policy = PosturePolicy(requireFileVault: false, requireFirewall: false)
+
+        report.clockAheadSeconds = 120
+        mac.latestReport = String(decoding: try encoder.encode(report), as: UTF8.self)
+        let first = alertFingerprintIdentities(deviceID: deviceID,
+                                               issues: Pages.activeIssues(mac, policy: policy, now: now))
+
+        report.clockAheadSeconds = 121
+        mac.latestReport = String(decoding: try encoder.encode(report), as: UTF8.self)
+        let second = alertFingerprintIdentities(deviceID: deviceID,
+                                                issues: Pages.activeIssues(mac, policy: policy, now: now))
+
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(first, ["\(deviceID.uuidString):clock_ahead"])
+    }
+
     func testDeviceExplainsInspectionFailureAlongsideHealthyPosture() throws {
         let mac = try device("Mac")
         var report = FleetReport(error: "Local policy service is unavailable")

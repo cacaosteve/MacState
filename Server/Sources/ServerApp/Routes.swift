@@ -98,6 +98,11 @@ struct AlertSummary: Content {
     let count: Int
     let fingerprint: String
 }
+
+func alertFingerprintIdentities(deviceID: UUID, issues: [Pages.DeviceIssue]) -> [String] {
+    issues.map { "\(deviceID.uuidString):\($0.code)" }.sorted()
+}
+
 private enum LoginAcceptance {
     case rejected
     case session
@@ -129,9 +134,8 @@ func fleetAlerts(on db: Database, policy: PosturePolicy, page: Int,
                 .filter { category == nil || $0.category == category }
             let reasons = issues.map(\.message)
             guard !reasons.isEmpty, let id = device.id else { continue }
-            let identities = issues.map { "\($0.code):\($0.message)" }.sorted()
-            for identity in identities {
-                hasher.update(data: Data("\(id.uuidString):\(identity)\n".utf8))
+            for identity in alertFingerprintIdentities(deviceID: id, issues: issues) {
+                hasher.update(data: Data("\(identity)\n".utf8))
             }
             if count >= first && count < first + 100 {
                 entries.append(FleetAlert(deviceID: id, deviceName: device.name, reasons: reasons,

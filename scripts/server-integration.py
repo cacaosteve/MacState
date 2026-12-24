@@ -265,7 +265,8 @@ def test_bounded_acknowledgment(syncdir,credential_file,credential):
                 if mode in ('stream','redirect'):
                     expected='server response is too large' if mode=='stream' else 'http 302'
                     assert expected in result.stderr.lower()
-                    assert credential['deviceToken'] not in result.stderr
+                    assert not re.search(r'(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])',result.stderr.lower()), \
+                        'Bounded-response failure exposed a device token'
                     assert (syncdir/'pending.json').read_bytes()==pending
                     assert json.loads((syncdir/'status.json').read_text())['pending'] is True
                     if mode=='stream': assert proxy.stream_done.wait(10), 'Streaming proxy did not observe completion'
@@ -688,7 +689,7 @@ def main():
             assert web.request('/posture-policy',old_form,origin,form=True)[0]==303
             assert sql('SELECT freshness_seconds FROM posture_policy;')=='300', 'Older form changed freshness window'
             _,dashboard,_=web.request('/')
-            assert 'Posture requirements' in dashboard and 'value="required" selected' in dashboard and 'value="15.4.1"' in dashboard and 'value="300"' in dashboard
+            assert 'Fleet default posture requirements' in dashboard and 'value="required" selected' in dashboard and 'value="15.4.1"' in dashboard and 'value="300"' in dashboard
             fixture_id=str(uuid.uuid4()); device_ids.append(fixture_id)
             fixture_report={'protocolVersion':1,'observation':{'compliant':True,'reasons':[]},'repaired':False,'events':[],
                             'posture':{'macOSVersion':'15.4.1','hardwareModel':'Mac','fileVault':'enabled','firewall':'enabled'}}
@@ -1026,7 +1027,8 @@ def main():
                 retries=proxy.records[len(committed):]
                 assert retries and not proxy.errors and all(json.loads(item[0])==request and not item[2] for item in retries)
             credential=json.loads((lost_dir/'credential.json').read_text())
-            assert credential['deviceID'].lower()==device_id and credential['deviceToken']==request['deviceToken']
+            assert credential['deviceID'].lower()==device_id and 'deviceToken' not in credential, \
+                'Device token must remain in Keychain instead of the metadata file'
             assert not (lost_dir/'enrollment.json').exists() and (lost_dir/'status.json').exists()
             assert sql("SELECT count(*) FROM devices WHERE token_hash='"+digest(request['deviceToken'])+"';")=='1'
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
@@ -1061,8 +1063,9 @@ def main():
             'Scheduled job sent before the acknowledged interval'
         # Exercise the same short-lived launchd pattern in an isolated user
         # domain. This does not establish behavior after a real logout.
-        fixture=agentroot/'scheduled-fixture'; fixture.mkdir(mode=0o700)
-        (fixture/'credential.json').write_bytes(credential_file.read_bytes()); os.chmod(fixture/'credential.json',0o600)
+        # Reuse the enrolled state directory: the device token is intentionally
+        # keyed by this exact directory path in the login Keychain.
+        fixture=syncdir
         fixture_status=json.loads(status_before); fixture_status['checkInSeconds']=300
         (fixture/'status.json').write_text(json.dumps(fixture_status)); os.chmod(fixture/'status.json',0o600)
         scheduled_name='dev.macstate.scheduled-test.'+run
@@ -1097,7 +1100,8 @@ def main():
                 result=subprocess.run([str(ROOT/'.stage/bin/macstatesync'),'rebind','--directory',str(fixture)],
                                       input=binding,text=True,capture_output=True,timeout=10)
                 if result.returncode==0: break
-                assert 'sync is busy' in result.stderr.lower()
+                assert 'sync is busy' in result.stderr.lower(), \
+                    'Unexpected scheduled-state rebind failure: '+result.stderr
                 time.sleep(.1)
             else: raise AssertionError('Scheduled process did not release its private-store lock')
             assert sql("SELECT count(*) FROM check_in_receipts WHERE device_id='"+credential['deviceID']+"';")==receipts_before
@@ -1134,6 +1138,11 @@ def main():
         print('PASS: scheduled reporting skips early runs and checks in once the acknowledged interval is due')
         initial=json.loads(sql("SELECT latest_report FROM devices WHERE id='"+credential['deviceID']+"';"))
         assert initial['observation']['compliant']
+        version_source=(ROOT/'Sources/MacStateProtocol/FleetProtocol.swift').read_text()
+        version_match=re.search(r'public static let current = "([^"]+)"',version_source)
+        assert version_match, 'Could not find the source agent version'
+        assert initial.get('agentVersion')==version_match.group(1), \
+            'Real agent check-in did not persist the current agent version'
         posture=initial['posture']
         def system_output(command):
             result=subprocess.run(command,env={'LC_ALL':'C','PATH':'/usr/bin:/bin:/usr/sbin:/sbin'},
