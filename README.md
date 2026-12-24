@@ -65,7 +65,7 @@ Run `python3 scripts/release-preflight.py --product standard-app` to check the r
 
 Contributing a change? See [CONTRIBUTING.md](CONTRIBUTING.md) for local validation, integration requirements, and credential-handling guidance.
 
-GitHub Actions is disabled for this repository and the workflow is manual-dispatch-only in source, so pushes, pull requests, and tags do not start hosted jobs. The workflow definition includes Swift, Vapor, Python, Xcode, and Linux server checks, but they must be run locally unless an administrator deliberately re-enables and dispatches GitHub Actions. It does not activate Endpoint Security or produce notarized releases.
+GitHub Actions workflows are not included in this repository, so pushes, pull requests, and tags do not start hosted jobs. Run validation locally with the commands below and `scripts/validate-local.sh`.
 
 ```sh
 swift test

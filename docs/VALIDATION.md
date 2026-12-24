@@ -1,8 +1,8 @@
 # Verification record
 
-## Current GitHub Actions status, December 24, 2026
+## GitHub Actions status
 
-- The `CI` workflow is disabled in the GitHub repository settings. Its source triggers only on manual dispatch; pushes, pull requests, and version tags cannot start hosted jobs. No active runs were present after the latest push. This setting and manual-only trigger are intentional to avoid hosted-runner charges. All later validation entries in this file that mention CI describe historical runs.
+No GitHub Actions workflow files are present in this repository. Validation is run locally with `scripts/validate-local.sh`; hosted runner jobs are intentionally not used to avoid GitHub Actions cost.
 
 ## Unified local validation, December 24, 2026
 
@@ -487,11 +487,11 @@ The server and actual demo sync job are left running for use. This is local deve
 - `selfhost-status.py` now treats a certificate expiring within 30 days as needing attention. It preserves the separate `valid` state, adds `renewalDue` and `renewalWarningDays` to JSON, and makes the readiness exit status nonzero for a valid but near-expiry certificate. The text output identifies renewal as due and includes the remaining days without exposing certificate contents.
 - Status tests cover healthy certificates outside the warning window, valid certificates inside it, and expired certificates. Python discovery passed all 157 tests. This adds early warning only; certificate issuance and renewal remain manual.
 
-## Launchd/XPC and app lifecycle in CI, December 24, 2026
+## Launchd/XPC and app lifecycle validation, December 24, 2026
 
-- Added the real per-user launchd/XPC lab and SwiftUI app helper lifecycle smoke test to the macOS GitHub Actions workflow. These run after package and Python tests and before the unsigned Xcode scheme builds.
+- Added the real per-user launchd/XPC lab and SwiftUI app helper lifecycle smoke test to the then-existing macOS GitHub Actions workflow. These ran after package and Python tests and before the unsigned Xcode scheme builds.
 - Re-ran the agent suite (53 tests), server suite (71 tests), and Python suite (157 tests); all passed. The live launchd lab passed its 48-request, six-worker XPC load with zero failures, permission drift repair, crash restart, signature and UID checks, and fixed-policy authority checks. The app smoke test passed start, status, repair, event metadata, no-op, stale-state clearing, recovery, stop, and unload.
-- These checks exercise the user-session service and app model on macOS CI. They do not validate a privileged LaunchDaemon installation, logout/reboot reporting, Endpoint Security activation, or Developer ID notarization.
+- These checks exercised the user-session service and app model on a macOS runner at that time. They do not validate a privileged LaunchDaemon installation, logout/reboot reporting, Endpoint Security activation, or Developer ID notarization.
 
 ## Optional Caddy-managed TLS, December 24, 2026
 
