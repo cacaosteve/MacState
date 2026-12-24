@@ -27,7 +27,7 @@ python3 scripts/selfhost-init.py \
 python3 scripts/selfhost-compose.py --config "$HOME/MacStateServer/config.env" -- up -d
 ```
 
-The source build is the development path. A `vX.Y.Z` tag publishes a multi-architecture Linux server image to `ghcr.io/cacaosteve/macstate-server` after the Linux image, HTTPS/PostgreSQL deployment, and encrypted backup/restore checks pass. The macOS tests and app builds still run on tag pushes, but do not gate this server-only artifact. Before the first public release, a maintainer must set the GHCR package visibility to public. For a released version, skip the local Swift/Docker image build by passing its exact version tag to initialization:
+The source build is the development path. A `vX.Y.Z` tag publishes a multi-architecture Linux server image to `ghcr.io/cacaosteve/macstate-server` after the Linux image, HTTPS/PostgreSQL deployment, and encrypted backup/restore checks pass. The macOS tests and app builds still run on tag pushes, but do not gate this server-only artifact. Personal-account container packages start private. To allow anonymous pulls, open the GitHub profile's **Packages** tab, select **macstate-server**, choose **Package settings**, then change visibility to **Public**. GitHub does not let a public package become private again, so verify the package name and contents before confirming the change. Once public, verify from a machine without registry credentials with `docker manifest inspect ghcr.io/cacaosteve/macstate-server:0.1.0-alpha.4`. For a released version, skip the local Swift/Docker image build by passing its exact version tag to initialization:
 
 ```sh
 python3 scripts/selfhost-init.py \
