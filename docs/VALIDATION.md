@@ -4,6 +4,8 @@
 
 No GitHub Actions workflow files are present in this repository. Validation is run locally with `scripts/validate-local.sh`; hosted runner jobs are intentionally not used to avoid GitHub Actions cost.
 
+The dated records below preserve the validation history from earlier workflow versions. Mentions of CI jobs, tags, or GitHub-hosted runners describe those past configurations; none are active now.
+
 ## Unified local validation, December 24, 2026
 
 - Added `scripts/validate-local.sh` to run the agent and server Swift suites, Python tests, launchd/XPC lab, app smoke test, and unsigned standard and Endpoint Security Xcode builds locally. `--self-host` builds the pinned server image locally, then opts into disposable HTTPS/PostgreSQL integration, including the 10,000-device traversal.
