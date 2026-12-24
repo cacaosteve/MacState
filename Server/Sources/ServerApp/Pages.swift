@@ -211,12 +211,15 @@ enum Pages {
         }
     }
     static func postureCompliance(_ device: Device, policy: any PostureRequirementSet, now: Date = Date()) -> (String, String) {
-        guard policy.requireFileVault || policy.requireFirewall || policy.minimumMacOSVersion != nil else { return ("No requirements", "muted") }
+        guard policy.requireFileVault || policy.requireFirewall || policy.minimumMacOSVersion != nil || policy.minimumAgentVersion != nil else { return ("No requirements", "muted") }
         if device.revokedAt != nil { return ("Revoked", "muted") }
         guard let lastSeen = device.lastSeen, now.timeIntervalSince(lastSeen) <= Double(policy.freshnessSeconds) else { return ("No recent contact", "warning") }
         guard let observed = device.observedAt, now.timeIntervalSince(observed) <= Double(policy.freshnessSeconds) else { return ("Stale observation", "warning") }
         guard let snapshot = report(device) else { return ("Unknown", "warning") }
         if snapshot.clockAheadSeconds != nil { return ("Clock mismatch", "warning") }
+        let agentMeets = policy.minimumAgentVersion.flatMap { AgentVersion.meetsMinimum(snapshot.agentVersion, minimum: $0) }
+        if agentMeets == false { return ("Needs attention", "warning") }
+        if policy.minimumAgentVersion != nil && agentMeets == nil { return ("Unknown", "warning") }
         guard let posture = snapshot.posture else { return ("Unknown", "warning") }
         let requirements = [(policy.requireFileVault, posture.fileVault), (policy.requireFirewall, posture.firewall)]
         let versionMeets = policy.minimumMacOSVersion.flatMap { MacOSVersion.meets(posture.macOSVersion, minimum: $0) }
@@ -273,6 +276,15 @@ enum Pages {
             issues.append(issue(.file, "file_drift", "Managed file needs repair", "Inspect the local MacState service and its recent repair events on the Mac."))
         } else if snapshot.observation == nil {
             issues.append(issue(.file, "file_unknown", "Managed-file state is unknown", "Check the local MacState service and wait for a fresh observation."))
+        }
+        if let minimum = policy.minimumAgentVersion {
+            switch AgentVersion.meetsMinimum(snapshot.agentVersion, minimum: minimum) {
+            case .some(true): break
+            case .some(false):
+                issues.append(issue(.security, "agent_below_minimum", "MacState agent is below required version \(minimum)", "Update MacState on this Mac, then wait for a fresh check-in. The server cannot install the update remotely."))
+            case .none:
+                issues.append(issue(.security, "agent_version_unknown", "MacState agent version is unavailable or unsupported", "Update MacState to a stable supported version and wait for a fresh check-in."))
+            }
         }
         guard let posture = snapshot.posture else {
             issues.append(issue(.security, "posture_unavailable", "Security and hardware inventory is unavailable", "Check that the Mac is running a fleet agent that reports posture, then wait for a fresh check-in."))
@@ -364,7 +376,7 @@ enum Pages {
             return "<li><div><strong>\(escape(item.label))</strong><small>\(available ? "Expires " + escape(when(item.expiresAt)) : "Used, revoked, or expired")</small></div>\(revoke)</li>"
         }.joined()
         let policyEditor = canManage ? """
-        <form method="post" action="/posture-policy">\(csrf(token))<label>FileVault <select name="fileVault"><option value="optional" \(policy.requireFileVault ? "" : "selected")>Optional</option><option value="required" \(policy.requireFileVault ? "selected" : "")>Required</option></select></label><label>Firewall <select name="firewall"><option value="optional" \(policy.requireFirewall ? "" : "selected")>Optional</option><option value="required" \(policy.requireFirewall ? "selected" : "")>Required</option></select></label><label>Minimum macOS version <input name="minimumMacOSVersion" value="\(escape(policy.minimumMacOSVersion ?? ""))" placeholder="e.g. 15.4" maxlength="11"><small>Leave blank for no minimum. Use numbers separated by dots.</small></label><label>Report freshness window (seconds) <input name="freshnessSeconds" type="number" min="90" max="86400" step="1" value="\(policy.freshnessSeconds)" required><small>90–86,400 seconds. A longer window delays missing-contact alerts and allows older observations to count as compliant.</small></label><button>Save requirements</button></form>
+        <form method="post" action="/posture-policy">\(csrf(token))<label>FileVault <select name="fileVault"><option value="optional" \(policy.requireFileVault ? "" : "selected")>Optional</option><option value="required" \(policy.requireFileVault ? "selected" : "")>Required</option></select></label><label>Firewall <select name="firewall"><option value="optional" \(policy.requireFirewall ? "" : "selected")>Optional</option><option value="required" \(policy.requireFirewall ? "selected" : "")>Required</option></select></label><label>Minimum macOS version <input name="minimumMacOSVersion" value="\(escape(policy.minimumMacOSVersion ?? ""))" placeholder="e.g. 15.4" maxlength="11"><small>Leave blank for no minimum. Use numbers separated by dots.</small></label><label>Minimum MacState agent version <input name="minimumAgentVersion" value="\(escape(policy.minimumAgentVersion ?? ""))" placeholder="e.g. 0.1.0" maxlength="48"><small>Leave blank for no minimum. Stable semantic versions only; older or unrecognized reports alert as unknown.</small></label><label>Report freshness window (seconds) <input name="freshnessSeconds" type="number" min="90" max="86400" step="1" value="\(policy.freshnessSeconds)" required><small>90–86,400 seconds. A longer window delays missing-contact alerts and allows older observations to count as compliant.</small></label><button>Save requirements</button></form>
         """ : "<p class=\"muted\">Read-only view. Contact an administrator to change fleet requirements.</p>"
         let enrollmentPanel = canManage ? """
         <section class="columns" id="enroll"><div class="card"><p class="eyebrow">One-time enrollment</p><h2>Connect your next Mac.</h2><p class="muted">Create a token, then paste it into the MacState app. Tokens expire after 30 minutes and can be used once.</p><form method="post" action="/enrollments">\(csrf(token))<label>Enrollment label<input name="label" placeholder="Steve’s development Mac" maxlength="80" required></label><button>Create enrollment token</button></form></div><div class="card"><h2>Recent enrollment tokens</h2><ul class="tokens">\(pending.isEmpty ? "<li>No enrollment tokens yet.</li>" : pending)</ul></div></section>
@@ -388,7 +400,7 @@ enum Pages {
     }
     static func policyHistory(_ changes: [PolicyChange], canManage: Bool = true, csrf token: String) -> Response {
         func values(_ value: PolicyValues) -> String {
-            "FileVault \(value.fileVault ? "required" : "optional") · Firewall \(value.firewall ? "required" : "optional") · Minimum macOS \(escape(value.minimum ?? "none")) · Freshness \(value.freshness) seconds"
+            "FileVault \(value.fileVault ? "required" : "optional") · Firewall \(value.firewall ? "required" : "optional") · Minimum macOS \(escape(value.minimum ?? "none")) · Minimum agent \(escape(value.minimumAgentVersion ?? "none")) · Freshness \(value.freshness) seconds"
         }
         let rows = changes.map { change in
             "<li><div><strong>\(ISO8601DateFormatter().string(from: change.changedAt))</strong><small>Administrator ID \(change.administratorID.uuidString)</small>\(change.restoresSequence.map { "<small>Restored entry #\($0)</small>" } ?? "")<small>Before: \(values(change.before))</small><small>After: \(values(change.after))</small>\(canManage ? "<form method=\"post\" action=\"/policy-history/restore\">\(csrf(token))<input type=\"hidden\" name=\"sequence\" value=\"\(change.sequence)\"><button class=\"quiet\">Restore these requirements</button></form>" : "")</div></li>"
@@ -400,19 +412,20 @@ enum Pages {
     static func policyGroups(_ groups: [PosturePolicyGroup], assignmentCounts: [UUID: Int],
                              canManage: Bool, csrf token: String) -> Response {
         func editor(_ action: String, name: String, fileVault: Bool, firewall: Bool,
-                    minimum: String?, freshness: Int, button: String) -> String {
+                    minimum: String?, minimumAgent: String?, freshness: Int, button: String) -> String {
             "<form method=\"post\" action=\"\(escape(action))\">\(csrf(token))" +
             "<label>Group name<input name=\"name\" value=\"\(escape(name))\" maxlength=\"60\" required></label>" +
             "<label>FileVault <select name=\"fileVault\"><option value=\"optional\" \(fileVault ? "" : "selected")>Optional</option><option value=\"required\" \(fileVault ? "selected" : "")>Required</option></select></label>" +
             "<label>Firewall <select name=\"firewall\"><option value=\"optional\" \(firewall ? "" : "selected")>Optional</option><option value=\"required\" \(firewall ? "selected" : "")>Required</option></select></label>" +
             "<label>Minimum macOS version <input name=\"minimumMacOSVersion\" value=\"\(escape(minimum ?? ""))\" placeholder=\"e.g. 15.4\" maxlength=\"11\"></label>" +
+            "<label>Minimum MacState agent version <input name=\"minimumAgentVersion\" value=\"\(escape(minimumAgent ?? ""))\" placeholder=\"e.g. 0.1.0\" maxlength=\"48\"><small>Stable versions only; unknown or prerelease versions do not satisfy this minimum.</small></label>" +
             "<label>Freshness window (seconds) <input name=\"freshnessSeconds\" type=\"number\" min=\"90\" max=\"86400\" value=\"\(freshness)\" required></label>" +
             "<button>\(button)</button></form>"
         }
         let create = canManage
                 ? "<section class=\"card\"><h2>Create policy group</h2><p class=\"muted\">Groups set reporting requirements.</p>" +
                 editor("/policy-groups", name: "", fileVault: false, firewall: false, minimum: nil,
-                       freshness: 90, button: "Create group") + "</section>"
+                       minimumAgent: nil, freshness: 90, button: "Create group") + "</section>"
             : ""
         let rows = groups.map { group -> String in
             let id = group.id!.uuidString
@@ -423,8 +436,9 @@ enum Pages {
             let body = canManage
                 ? editor("/policy-groups/\(id)", name: group.name, fileVault: group.requireFileVault,
                          firewall: group.requireFirewall, minimum: group.minimumMacOSVersion,
+                         minimumAgent: group.minimumAgentVersion,
                          freshness: group.freshnessSeconds, button: "Save group")
-                : "<p>FileVault \(group.requireFileVault ? "required" : "optional") · Firewall \(group.requireFirewall ? "required" : "optional") · Minimum macOS \(escape(group.minimumMacOSVersion ?? "none")) · Freshness \(group.freshnessSeconds) seconds</p>"
+                : "<p>FileVault \(group.requireFileVault ? "required" : "optional") · Firewall \(group.requireFirewall ? "required" : "optional") · Minimum macOS \(escape(group.minimumMacOSVersion ?? "none")) · Minimum agent \(escape(group.minimumAgentVersion ?? "none")) · Freshness \(group.freshnessSeconds) seconds</p>"
             return "<section class=\"card\"><div class=\"section-heading\"><h2>\(escape(group.name))</h2><span class=\"badge\">\(count) device(s)</span></div>\(body)\(delete)</section>"
         }.joined()
         return page("Policy groups", """
@@ -436,7 +450,7 @@ enum Pages {
     static func policyGroupHistory(_ changes: [PolicyGroupChange], csrf token: String) -> Response {
         func snapshot(_ value: PolicyGroupSnapshot?) -> String {
             guard let value else { return "Unassigned" }
-            return "\(escape(value.name)) · FileVault \(value.fileVault ? "required" : "optional") · Firewall \(value.firewall ? "required" : "optional") · minimum macOS \(escape(value.minimumMacOSVersion ?? "none")) · freshness \(value.freshnessSeconds)s"
+            return "\(escape(value.name)) · FileVault \(value.fileVault ? "required" : "optional") · Firewall \(value.firewall ? "required" : "optional") · minimum macOS \(escape(value.minimumMacOSVersion ?? "none")) · minimum agent \(escape(value.minimumAgentVersion ?? "none")) · freshness \(value.freshnessSeconds)s"
         }
         let rows = changes.map { change in
             let target = change.deviceName.map { " for device \(escape($0))" } ?? ""
@@ -585,7 +599,7 @@ enum Pages {
         \(snapshot?.clockAheadSeconds.map { "<section class=\"card\"><h2>Clock mismatch</h2><p>At the last accepted observation, the device clock appeared at least \($0) seconds ahead of the server. Check the Mac’s date and time. Its reported observation time was limited to the server’s receipt time.</p></section>" } ?? "")
         \(attention)
         <!-- checkins:start --><section class="card"><h2>Recent check-ins</h2>\(checkInRows.isEmpty ? "<p class=\"empty\">No check-in receipts available.</p>" : "<ul class=\"tokens\">\(checkInRows)</ul>")<p class="muted note">Up to 25 unique batches, shown by server receipt time in UTC. Retries of the same batch are not separate check-ins; an offline snapshot may have been observed earlier. Receipts older than seven days are removed when this device sends a new batch.</p></section><!-- checkins:end -->
-        <section class="card"><h2>Mac posture</h2><p><span class="badge \(postureStatus.1)">\(postureStatus.0)</span></p><p class="muted">MacState agent version: \(AgentVersion.validated(snapshot?.agentVersion).map(escape) ?? "unknown"). Requirements: FileVault \(policy.requireFileVault ? "required" : "optional"); firewall \(policy.requireFirewall ? "required" : "optional"); minimum macOS \(escape(policy.minimumMacOSVersion ?? "none")). Freshness window: \(policy.freshnessSeconds) seconds. Based on the latest device report. \(postureScopeDisclosure)</p>\(posture)</section>
+        <section class="card"><h2>Mac posture</h2><p><span class="badge \(postureStatus.1)">\(postureStatus.0)</span></p><p class="muted">MacState agent version: \(AgentVersion.validated(snapshot?.agentVersion).map(escape) ?? "unknown"). Requirements: FileVault \(policy.requireFileVault ? "required" : "optional"); firewall \(policy.requireFirewall ? "required" : "optional"); minimum macOS \(escape(policy.minimumMacOSVersion ?? "none")); minimum agent \(escape(policy.minimumAgentVersion ?? "none")). Freshness window: \(policy.freshnessSeconds) seconds. Based on the latest device report. \(postureScopeDisclosure)</p>\(posture)</section>
         <section class="card"><h2>Posture changes</h2>\(postureChanges.isEmpty ? "<p class=\"empty\">No reported posture changes yet.</p>" : "<ul class=\"tokens\">\(postureChanges)</ul>")<p class="muted note">Latest 100 changes. Changes are recorded when the server receives a newer device observation. If a report omits posture, the next available posture is compared with the last known values.</p></section>
         <section class="card"><div class="section-heading"><h2>Latest reported events</h2><a href="/devices/\(device.id!.uuidString)/activity">View retained repairs and failures</a></div>\(snapshot?.error.map { "<p class=\"error\">\(escape($0))</p>" } ?? "")\(events.isEmpty ? "<p class=\"empty\">No events in the latest snapshot.</p>" : events)<p class="muted note">Latest snapshot, up to 100 events. The local policy service's in-memory history resets on restart.</p></section>
         \(deviceAccess)

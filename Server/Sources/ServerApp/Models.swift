@@ -10,11 +10,14 @@ final class PosturePolicy: Model, @unchecked Sendable {
     @Field(key: "require_filevault") var requireFileVault: Bool
     @Field(key: "require_firewall") var requireFirewall: Bool
     @OptionalField(key: "minimum_macos_version") var minimumMacOSVersion: String?
+    @OptionalField(key: "minimum_agent_version") var minimumAgentVersion: String?
     @Field(key: "freshness_seconds") var freshnessSeconds: Int
     init() {}
-    init(requireFileVault: Bool, requireFirewall: Bool, minimumMacOSVersion: String? = nil, freshnessSeconds: Int = 90) {
+    init(requireFileVault: Bool, requireFirewall: Bool, minimumMacOSVersion: String? = nil,
+         minimumAgentVersion: String? = nil, freshnessSeconds: Int = 90) {
         id = Self.singletonID; self.requireFileVault = requireFileVault; self.requireFirewall = requireFirewall
         self.minimumMacOSVersion = minimumMacOSVersion
+        self.minimumAgentVersion = minimumAgentVersion
         self.freshnessSeconds = freshnessSeconds
     }
     static func current(on db: Database) async throws -> PosturePolicy {
@@ -39,6 +42,17 @@ struct AddMinimumMacOSVersion: AsyncMigration {
     }
     func revert(on db: Database) async throws {
         try await db.schema(PosturePolicy.schema).deleteField("minimum_macos_version").update()
+    }
+}
+
+struct AddMinimumAgentVersion: AsyncMigration {
+    func prepare(on db: Database) async throws {
+        try await db.schema(PosturePolicy.schema).field("minimum_agent_version", .string).update()
+        try await db.schema(PosturePolicyGroup.schema).field("minimum_agent_version", .string).update()
+    }
+    func revert(on db: Database) async throws {
+        try await db.schema(PosturePolicyGroup.schema).deleteField("minimum_agent_version").update()
+        try await db.schema(PosturePolicy.schema).deleteField("minimum_agent_version").update()
     }
 }
 

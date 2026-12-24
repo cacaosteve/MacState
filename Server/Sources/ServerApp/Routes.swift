@@ -28,11 +28,11 @@ struct ChangePasswordForm: Content {
 }
 struct PosturePolicyForm: Content {
     let csrf: String; let fileVault: String; let firewall: String
-    let minimumMacOSVersion: String?; let freshnessSeconds: String?
+    let minimumMacOSVersion: String?; let minimumAgentVersion: String?; let freshnessSeconds: String?
 }
 struct PosturePolicyGroupForm: Content {
     let csrf: String; let name: String; let fileVault: String; let firewall: String
-    let minimumMacOSVersion: String?; let freshnessSeconds: String
+    let minimumMacOSVersion: String?; let minimumAgentVersion: String?; let freshnessSeconds: String
 }
 struct DevicePolicyGroupForm: Content { let csrf: String; let groupID: String }
 struct BulkDevicePolicyGroupForm: Content { let csrf: String; let groupID: String; let deviceIDs: [UUID] }
@@ -44,6 +44,7 @@ struct ValidPolicyGroupInput {
     let requireFileVault: Bool
     let requireFirewall: Bool
     let minimumMacOSVersion: String?
+    let minimumAgentVersion: String?
     let freshnessSeconds: Int
 }
 
@@ -59,6 +60,10 @@ func validatedPolicyGroup(_ form: PosturePolicyGroupForm) throws -> ValidPolicyG
     guard minimum.isEmpty || MacOSVersion.components(minimum) != nil else {
         throw Abort(.badRequest, reason: "Enter a numeric macOS version, such as 15.4 or 15.4.1")
     }
+    let minimumAgent = (form.minimumAgentVersion ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard minimumAgent.isEmpty || AgentVersion.meetsMinimum(minimumAgent, minimum: minimumAgent) == true else {
+        throw Abort(.badRequest, reason: "Enter a stable MacState agent version such as 0.1.0")
+    }
     let raw = form.freshnessSeconds
     guard (1...5).contains(raw.utf8.count), raw.utf8.allSatisfy({ (48...57).contains($0) }),
           let freshness = Int(raw), (90...86_400).contains(freshness) else {
@@ -66,6 +71,7 @@ func validatedPolicyGroup(_ form: PosturePolicyGroupForm) throws -> ValidPolicyG
     }
     return ValidPolicyGroupInput(name: name, requireFileVault: form.fileVault == "required",
         requireFirewall: form.firewall == "required", minimumMacOSVersion: minimum.isEmpty ? nil : minimum,
+        minimumAgentVersion: minimumAgent.isEmpty ? nil : minimumAgent,
         freshnessSeconds: freshness)
 }
 
@@ -727,6 +733,7 @@ func registerRoutes(_ app: Application, web: WebConfiguration, alertWebhookEnabl
             guard duplicate == nil else { throw Abort(.conflict, reason: "A policy group with that name already exists") }
             let group = PosturePolicyGroup(name: input.name, requireFileVault: input.requireFileVault,
                 requireFirewall: input.requireFirewall, minimumMacOSVersion: input.minimumMacOSVersion,
+                minimumAgentVersion: input.minimumAgentVersion,
                 freshnessSeconds: input.freshnessSeconds)
             try await group.create(on: db)
             let snapshot = try PolicyGroupSnapshot(group)
@@ -753,6 +760,7 @@ func registerRoutes(_ app: Application, web: WebConfiguration, alertWebhookEnabl
             group.requireFileVault = input.requireFileVault
             group.requireFirewall = input.requireFirewall
             group.minimumMacOSVersion = input.minimumMacOSVersion
+            if form.minimumAgentVersion != nil { group.minimumAgentVersion = input.minimumAgentVersion }
             group.freshnessSeconds = input.freshnessSeconds
             let after = try PolicyGroupSnapshot(group)
             if before != after {
@@ -804,6 +812,7 @@ func registerRoutes(_ app: Application, web: WebConfiguration, alertWebhookEnabl
             if before != after {
                 policy.requireFileVault = after.fileVault; policy.requireFirewall = after.firewall
                 policy.minimumMacOSVersion = after.minimum; policy.freshnessSeconds = after.freshness
+                policy.minimumAgentVersion = after.minimumAgentVersion
                 try await policy.update(on: db)
                 try await PolicyHistory.record(before: before, after: after, administratorID: session.adminID,
                                                restoresSequence: historical.sequence, on: db)
@@ -821,6 +830,10 @@ func registerRoutes(_ app: Application, web: WebConfiguration, alertWebhookEnabl
         guard minimum.isEmpty || MacOSVersion.components(minimum) != nil else {
             throw Abort(.badRequest, reason: "Enter a numeric macOS version, such as 15.4 or 15.4.1")
         }
+        let minimumAgent = (form.minimumAgentVersion ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard minimumAgent.isEmpty || AgentVersion.meetsMinimum(minimumAgent, minimum: minimumAgent) == true else {
+            throw Abort(.badRequest, reason: "Enter a stable MacState agent version such as 0.1.0")
+        }
         let freshness: Int?
         if let raw = form.freshnessSeconds {
             guard (1...5).contains(raw.utf8.count), raw.utf8.allSatisfy({ (48...57).contains($0) }),
@@ -837,6 +850,7 @@ func registerRoutes(_ app: Application, web: WebConfiguration, alertWebhookEnabl
             policy.requireFileVault = form.fileVault == "required"
             policy.requireFirewall = form.firewall == "required"
             policy.minimumMacOSVersion = minimum.isEmpty ? nil : minimum
+            if form.minimumAgentVersion != nil { policy.minimumAgentVersion = minimumAgent.isEmpty ? nil : minimumAgent }
             if let freshness { policy.freshnessSeconds = freshness }
             let after = PolicyValues(policy)
             if before != after {

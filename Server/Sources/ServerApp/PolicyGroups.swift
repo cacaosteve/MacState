@@ -6,6 +6,7 @@ protocol PostureRequirementSet {
     var requireFileVault: Bool { get }
     var requireFirewall: Bool { get }
     var minimumMacOSVersion: String? { get }
+    var minimumAgentVersion: String? { get }
     var freshnessSeconds: Int { get }
 }
 
@@ -18,15 +19,17 @@ final class PosturePolicyGroup: Model, @unchecked Sendable, PostureRequirementSe
     @Field(key: "require_filevault") var requireFileVault: Bool
     @Field(key: "require_firewall") var requireFirewall: Bool
     @OptionalField(key: "minimum_macos_version") var minimumMacOSVersion: String?
+    @OptionalField(key: "minimum_agent_version") var minimumAgentVersion: String?
     @Field(key: "freshness_seconds") var freshnessSeconds: Int
 
     init() {}
     init(name: String, requireFileVault: Bool, requireFirewall: Bool,
-         minimumMacOSVersion: String?, freshnessSeconds: Int) {
+         minimumMacOSVersion: String?, minimumAgentVersion: String? = nil, freshnessSeconds: Int) {
         self.name = name
         self.requireFileVault = requireFileVault
         self.requireFirewall = requireFirewall
         self.minimumMacOSVersion = minimumMacOSVersion
+        self.minimumAgentVersion = minimumAgentVersion
         self.freshnessSeconds = freshnessSeconds
     }
 }
@@ -65,6 +68,7 @@ struct PolicyGroupSnapshot: Codable, Equatable {
     let fileVault: Bool
     let firewall: Bool
     let minimumMacOSVersion: String?
+    let minimumAgentVersion: String?
     let freshnessSeconds: Int
 
     init(_ group: PosturePolicyGroup) throws {
@@ -73,6 +77,7 @@ struct PolicyGroupSnapshot: Codable, Equatable {
         fileVault = group.requireFileVault
         firewall = group.requireFirewall
         minimumMacOSVersion = group.minimumMacOSVersion
+        minimumAgentVersion = group.minimumAgentVersion
         freshnessSeconds = group.freshnessSeconds
     }
 }

@@ -193,6 +193,14 @@ with tempfile.TemporaryDirectory(prefix='selfhost-test-',dir=development_directo
         except urllib.error.URLError as error: assert isinstance(error.reason,ssl.SSLCertVerificationError)
         ids={name:run(['ps','-q',name]).stdout.strip() for name in ('database','control','proxy')}
         assert all(ids.values())
+        version_policy_columns=run(['exec','-T','database','psql','-U','macstate','-d','macstate','-tA','-c',"""
+            SELECT (SELECT count(*) FROM information_schema.columns WHERE table_schema='public'
+                AND table_name IN ('posture_policy','posture_policy_groups') AND column_name='minimum_agent_version')=2
+              AND (SELECT count(*) FROM information_schema.columns WHERE table_schema='public'
+                AND table_name='policy_history' AND column_name IN ('before_agent_version','after_agent_version'))=2;
+            """]).stdout.strip()
+        assert version_policy_columns=='t', 'Minimum-agent policy migrations did not create all fields'
+        print('PASS: minimum-agent policy and history migrations are present in Postgres')
         for name in ('database','control'):
             ports=json.loads(subprocess.check_output(['docker','inspect','--format','{{json .NetworkSettings.Ports}}',ids[name]],text=True))
             assert not any((ports or {}).values()), name+' unexpectedly published a host port'
@@ -213,6 +221,27 @@ with tempfile.TemporaryDirectory(prefix='selfhost-test-',dir=development_directo
         csrf=re.search(r'name="csrf" value="([a-f0-9]+)"',page).group(1)
         code,_,_=web.request('/login',dict(email='test@macstate.invalid',password=(directory/'admin-password').read_text(),csrf=csrf),headers,True)
         assert code==303 and any(c.name=='macstate_session' and c.secure for c in web.cookies)
+        code,page,_=web.request('/')
+        assert code==200 and 'Minimum MacState agent version' in page
+        csrf=re.search(r'name="csrf" value="([a-f0-9]+)"',page).group(1)
+        code,_,_=web.request('/posture-policy',dict(csrf=csrf,fileVault='optional',firewall='optional',
+            minimumMacOSVersion='',minimumAgentVersion='0.1.0',freshnessSeconds='90'),headers,True)
+        assert code==303
+        stored_minimum=run(['exec','-T','database','psql','-U','macstate','-d','macstate','-tA','-c',
+            'SELECT minimum_agent_version FROM posture_policy;']).stdout.strip()
+        assert stored_minimum=='0.1.0', 'Fleet minimum-agent policy was not saved'
+        code,page,_=web.request('/policy-history')
+        assert code==200 and 'Minimum agent 0.1.0' in page, 'Policy history omitted minimum-agent change'
+        code,page,_=web.request('/policies')
+        assert code==200 and 'name="minimumAgentVersion"' in page
+        csrf=re.search(r'name="csrf" value="([a-f0-9]+)"',page).group(1)
+        code,_,_=web.request('/policy-groups',dict(csrf=csrf,name='Newer agent cohort',fileVault='optional',
+            firewall='optional',minimumMacOSVersion='',minimumAgentVersion='0.3.0',freshnessSeconds='90'),headers,True)
+        assert code==303
+        group_minimum=run(['exec','-T','database','psql','-U','macstate','-d','macstate','-tA','-c',
+            "SELECT minimum_agent_version FROM posture_policy_groups WHERE name='Newer agent cohort';"]).stdout.strip()
+        assert group_minimum=='0.3.0', 'Policy-group minimum-agent policy was not saved'
+        print('PASS: dashboard saves fleet and group agent minimums and audits fleet-policy changes')
         code,page,_=web.request('/administrators'); assert code==200
         csrf=re.search(r'name="csrf" value="([a-f0-9]+)"',page).group(1)
         code,page,_=web.request('/administrators/mfa-policy',dict(csrf=csrf,required='true'),headers,True)

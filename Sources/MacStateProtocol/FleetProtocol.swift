@@ -12,6 +12,22 @@ public enum AgentVersion {
                           options: .regularExpression) != nil else { return nil }
         return value
     }
+
+    /// Compare stable semantic versions for an administrator's minimum-agent
+    /// policy. Prerelease builds remain reportable but are unknown for this
+    /// comparison until an explicit rollout policy for prereleases exists.
+    public static func meetsMinimum(_ actual: String?, minimum: String) -> Bool? {
+        func stableComponents(_ value: String) -> [Int]? {
+            guard validated(value) == value, !value.contains("-") && !value.contains("+") else { return nil }
+            let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count == 3 else { return nil }
+            let numbers = parts.compactMap { Int($0) }
+            return numbers.count == 3 ? numbers : nil
+        }
+        guard let actual, let actualParts = stableComponents(actual),
+              let minimumParts = stableComponents(minimum) else { return nil }
+        return !actualParts.lexicographicallyPrecedes(minimumParts)
+    }
 }
 
 // Portable wire models: no XPC, AppKit, Darwin, or Vapor dependency.
