@@ -84,6 +84,9 @@ jobs:
       contents: read
       packages: write
     steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
       - name: Set up QEMU for arm64
         uses: docker/setup-qemu-action@v4.4.0
 
