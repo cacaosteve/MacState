@@ -35,8 +35,11 @@ class SelfHostBackupScheduleTests(unittest.TestCase):
             if command[1]=='backup':
                 output=json.dumps({'message_type':'summary','snapshot_id':snapshot})+'\n'
                 return subprocess.CompletedProcess(command,0,output,'')
-            if command[1]=='dump':
+            if command[1]=='restore':
                 target=Path(command[command.index('--target')+1])
+                included=Path(command[command.index('--include')+1])
+                target=target.joinpath(*included.parts[1:])
+                target.parent.mkdir(mode=0o700,parents=True)
                 target.write_bytes(archive.read_bytes() if downloaded is None else downloaded)
                 target.chmod(0o600)
                 return subprocess.CompletedProcess(command,0,'','')
@@ -175,8 +178,9 @@ class SelfHostBackupScheduleTests(unittest.TestCase):
         self.assertEqual(backup_command[1:6],['backup','--json','--quiet','--tag','macstate-control-plane'])
         self.assertEqual(backup_command[-1],str(self.directory))
         download_command=calls[1][0]
-        self.assertEqual(download_command[1:3],['dump','--target'])
-        self.assertEqual(download_command[-2:], [snapshot,str(archive)])
+        self.assertEqual(download_command[1:3],['restore',snapshot])
+        self.assertEqual(download_command[3],'--target')
+        self.assertEqual(download_command[5:], ['--include',str(archive)])
         self.assertEqual(kwargs['env']['RESTIC_REPOSITORY'],repository)
         self.assertEqual(kwargs['env']['RESTIC_PASSWORD_FILE'],str(self.password.resolve()))
         self.assertNotIn('restic-secret-for-tests',repr(calls))

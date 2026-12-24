@@ -207,13 +207,17 @@ def run_backup(config, *, runner=subprocess.run, now=None, offsite_repository=No
                         with tempfile.TemporaryDirectory(prefix='macstate-offsite-verify-') as temporary:
                             restore_directory=Path(temporary)
                             init.require_private(restore_directory,directory=True)
-                            restored=restore_directory/'archive.dump'
-                            downloaded=restic_runner([restic,'dump','--target',str(restored),snapshot_id,str(archive)],
+                            downloaded=restic_runner([restic,'restore',snapshot_id,'--target',str(restore_directory),
+                                                      '--include',str(archive)],
                                 capture_output=True,text=True,timeout=6*60*60,env=restic_env)
                             if downloaded.returncode!=0:
                                 diagnostic=(downloaded.stdout or '')+(downloaded.stderr or '')
                                 append_log(path.parent,stamp+' backup failed during encrypted off-site verification (exit '+str(downloaded.returncode)+'); '+diagnostic)
                                 return downloaded.returncode or 1
+                            matches=tuple(restore_directory.rglob(archive.name))
+                            if len(matches)!=1:
+                                raise ValueError('Remote restore did not produce exactly one copy of the verified archive')
+                            restored=matches[0]
                             descriptor=os.open(restored,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
                             try:
                                 saved=os.fstat(descriptor)
