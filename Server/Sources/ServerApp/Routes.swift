@@ -100,7 +100,10 @@ struct AlertSummary: Content {
 }
 
 func alertFingerprintIdentities(deviceID: UUID, issues: [Pages.DeviceIssue]) -> [String] {
-    issues.map { "\(deviceID.uuidString):\($0.code)" }.sorted()
+    issues.map { issue in
+        let diagnostic = issue.code == "clock_ahead" ? "" : ":\(issue.message)"
+        return "\(deviceID.uuidString):\(issue.code)\(diagnostic)"
+    }.sorted()
 }
 
 private enum LoginAcceptance {

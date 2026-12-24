@@ -11,7 +11,14 @@ elif [[ $# -ne 0 ]]; then
 fi
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/macstate-validation.XXXXXX")"
-trap 'rm -rf "$scratch"' EXIT
+image=""
+cleanup() {
+  if [[ -n "$image" ]]; then
+    docker image rm "$image" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
 
 run() {
   printf '+ '
@@ -35,6 +42,7 @@ run xcodebuild -quiet -project MacState.xcodeproj -scheme 'MacState Endpoint Sec
 
 if [[ "$self_host" -eq 1 ]]; then
   image="macstate-server:local-validation-$$"
+  run docker build -f Server/Dockerfile -t "$image" .
   run python3 scripts/selfhost-test.py --image "$image" --skip-agent-tls-check
 fi
 

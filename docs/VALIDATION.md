@@ -6,12 +6,12 @@ No GitHub Actions workflow files are present in this repository. Validation is r
 
 ## Unified local validation, December 24, 2026
 
-- Added `scripts/validate-local.sh` to run the agent and server Swift suites, Python tests, launchd/XPC lab, app smoke test, and unsigned standard and Endpoint Security Xcode builds locally. `--self-host` opts into the Docker/OrbStack server image and disposable HTTPS/PostgreSQL integration, including the 10,000-device traversal.
-- Ran `./scripts/validate-local.sh` successfully: 53 agent/core Swift tests, 79 server tests, 184 Python tests (one platform-specific skip), the live launchd/XPC lab, app lifecycle smoke test, and both Xcode builds passed. No GitHub runner was used. Xcode output is quieted to keep local logs readable.
+- Added `scripts/validate-local.sh` to run the agent and server Swift suites, Python tests, launchd/XPC lab, app smoke test, and unsigned standard and Endpoint Security Xcode builds locally. `--self-host` builds the pinned server image locally, then opts into disposable HTTPS/PostgreSQL integration, including the 10,000-device traversal.
+- Latest `./scripts/validate-local.sh --self-host` passed: 53 agent/core Swift tests, 80 server tests, 191 Python tests (one platform-specific skip), the live launchd/XPC lab, app lifecycle smoke test, both Xcode builds, and the disposable HTTPS/Postgres server integration with 10,000-device traversal. It builds the temporary image locally and removes it afterward. No GitHub runner was used. Xcode output is quieted to keep local logs readable.
 
 ## Stable alert identity and current agent reporting, December 24, 2026
 
-- Fleet alert fingerprints now use device ID plus stable issue code. Changing the reported clock offset from 120 to 121 seconds updates the displayed detail without creating a second alert notification. The focused alert suite passed all 12 tests; the full server suite passed all 80 tests.
+- Fleet alert fingerprints use device ID plus issue code and meaningful diagnostics, while normalizing the changing numeric detail for clock alerts. Changing the reported clock offset from 120 to 121 seconds updates the displayed detail without creating a second alert notification; a changed posture-probe failure still changes the alert fingerprint. The focused alert suite passed all 12 tests; the full server suite passed all 80 tests.
 - Updated the real-agent integration to verify that the source agent version reaches the Postgres report, device tokens stay out of the credential metadata file, and the launchd fixture reuses the state directory that scopes its Keychain item. The test also now matches the current dashboard heading and reports unexpected rebind errors.
 - `python3 scripts/server-integration.py` passed against the local Vapor/Postgres service, including enrollment retry, user-domain launchd scheduling, posture collection, offline batch retry, bounded acknowledgments, and alert fingerprint stability. `scripts/server-start.py` deployed the alert fix locally after creating and verifying a database backup. The disposable test left one device and restored the default posture policy.
 
