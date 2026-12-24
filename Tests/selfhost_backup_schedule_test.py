@@ -80,6 +80,18 @@ class SelfHostBackupScheduleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'control characters'):
             schedule.systemd_quote('/tmp/bad\npath')
 
+    def test_systemd_units_pass_native_parser_when_available(self):
+        analyzer=schedule.shutil.which('systemd-analyze')
+        if analyzer is None: self.skipTest('systemd-analyze is unavailable on this host')
+        units=schedule.build_systemd_units(self.config,docker_path='/usr/bin/docker',
+                                           python_path='/usr/bin/python3')
+        unit_dir=self.root/'systemd'; unit_dir.mkdir(mode=0o700)
+        service=unit_dir/schedule.SYSTEMD_SERVICE; service.write_text(units['service'])
+        timer=unit_dir/schedule.SYSTEMD_TIMER; timer.write_text(units['timer'])
+        result=subprocess.run([analyzer,'--user','verify',str(service),str(timer)],
+                              capture_output=True,text=True,timeout=15)
+        self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
+
     def test_systemd_install_writes_private_units_and_enables_persistent_timer(self):
         home=self.root/'home'; home.mkdir(mode=0o700)
         calls=[]

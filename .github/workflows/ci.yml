@@ -62,6 +62,9 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
+      - name: Test Python install, deployment, security, and systemd scheduling
+        run: python3 -m unittest discover -s Tests -p '*_test.py'
+
       - name: Build the production server image
         run: docker build -f Server/Dockerfile -t macstate-server:ci .
 
